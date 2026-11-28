@@ -602,23 +602,37 @@ def _retrain_worker():
             })
 
             y_cols = [c for c in output_features[stage] if c != 'Всего_подано_пожарных_стволов_ед']
-            needed = input_features[stage] + y_cols + ['class_idx']
-            sub = df.dropna(subset=needed)
-            if len(sub) < 20:
+            base = df.dropna(subset=input_features[stage] + ['class_idx'])
+            if len(base) < 20:
                 continue
 
-            X = sub[input_features[stage]].values
-            y_cls = sub['class_idx'].values
+            X = base[input_features[stage]].values
+            y_cls = base['class_idx'].values
 
             if y_cols:
-                y_reg = sub[y_cols].values
-                X_train, X_val, y_reg_train, y_reg_val, y_cls_train, y_cls_val = train_test_split(
-                    X, y_reg, y_cls, test_size=0.2, random_state=42, stratify=y_cls
+                y_raw = base[y_cols].values.astype(float)
+                mask = (~np.isnan(y_raw)).astype(np.float32)
+                y_scaled = np.zeros_like(y_raw, dtype=np.float32)
+                for j, col in enumerate(y_cols):
+                    series = y_raw[:, j]
+                    good = ~np.isnan(series)
+                    if good.sum() == 0:
+                        mask[:, j] = 0.0
+                        new_y_scalers[col] = StandardScaler().fit(np.zeros((1, 1)))
+                        continue
+                    logged = np.log1p(series[good])
+                    sc = StandardScaler().fit(logged.reshape(-1, 1))
+                    new_y_scalers[col] = sc
+                    col_scaled = np.zeros(series.shape, dtype=np.float32)
+                    col_scaled[good] = sc.transform(logged.reshape(-1, 1)).ravel()
+                    y_scaled[:, j] = col_scaled
+                y_packed = np.hstack([y_scaled, mask]).astype(np.float32)
+                X_train, X_val, y_train_packed, y_val_packed, y_cls_train, y_cls_val = train_test_split(
+                    X, y_packed, y_cls, test_size=0.2, random_state=42, stratify=y_cls
                 )
-                y_reg_train = np.log1p(y_reg_train)
-                y_reg_val = np.log1p(y_reg_val)
             else:
-                y_reg_train = None
+                y_train_packed = None
+                y_val_packed = None
                 X_train, X_val, y_cls_train, y_cls_val = train_test_split(
                     X, y_cls, test_size=0.2, random_state=42, stratify=y_cls
                 )
@@ -627,16 +641,12 @@ def _retrain_worker():
             X_train_scaled = new_scalers[f'stage{stage+1}'].fit_transform(X_train)
             X_val_scaled = new_scalers[f'stage{stage+1}'].transform(X_val)
 
-            for col in y_cols:
-                new_y_scalers[col] = StandardScaler()
-                new_y_scalers[col].fit(np.log1p(sub[[col]]))
-
             X_train_t = torch.tensor(X_train_scaled, dtype=torch.float32)
             X_val_t = torch.tensor(X_val_scaled, dtype=torch.float32)
             y_cls_train_t = torch.tensor(y_cls_train, dtype=torch.long)
             y_cls_val_t = torch.tensor(y_cls_val, dtype=torch.long)
-            y_reg_train_t = torch.tensor(y_reg_train, dtype=torch.float32) if y_reg_train is not None else None
-            y_reg_val_t = torch.tensor(y_reg_val, dtype=torch.float32) if y_reg_val is not None else None
+            y_reg_train_t = torch.tensor(y_train_packed, dtype=torch.float32) if y_train_packed is not None else None
+            y_reg_val_t = torch.tensor(y_val_packed, dtype=torch.float32) if y_val_packed is not None else None
 
             if y_reg_train_t is not None:
                 train_ds = TensorDataset(X_train_t, y_reg_train_t, y_cls_train_t)
@@ -665,12 +675,20 @@ def _retrain_worker():
                 for batch in train_loader:
                     optimizer.zero_grad()
                     X_b = batch[0]
-                    y_reg_b = batch[1] if len(batch) > 2 else None
+                    y_packed_b = batch[1] if len(batch) > 2 else None
                     y_cls_b = batch[-1]
+                    if y_packed_b is not None:
+                        _n = y_packed_b.shape[1] // 2
+                        y_reg_b = y_packed_b[:, :_n]
+                        mask_b = y_packed_b[:, _n:]
+                    else:
+                        y_reg_b = None
+                        mask_b = None
                     reg_pred, cls_pred = training_model(X_b, stage)
                     loss = ce_loss(cls_pred, y_cls_b)
                     if reg_pred is not None and y_reg_b is not None:
-                        loss = loss + 0.5 * mse_loss(reg_pred, y_reg_b)
+                        _d2 = (reg_pred - y_reg_b) ** 2
+                        loss = loss + 0.5 * (_d2 * mask_b).sum() / mask_b.sum().clamp(min=1.0)
                     loss.backward()
                     optimizer.step()
                     train_loss += loss.item()
@@ -678,21 +696,30 @@ def _retrain_worker():
                 # Валидация
                 training_model.eval()
                 val_loss = 0.0
-                reg_preds_list, reg_targets_list = [], []
+                reg_preds_list, reg_targets_list, reg_masks_list = [], [], []
                 cls_preds_list, cls_targets_list = [], []
                 with torch.no_grad():
                     for batch in val_loader:
                         X_b = batch[0]
-                        y_reg_b = batch[1] if len(batch) > 2 else None
+                        y_packed_b = batch[1] if len(batch) > 2 else None
                         y_cls_b = batch[-1]
+                        if y_packed_b is not None:
+                            _n = y_packed_b.shape[1] // 2
+                            y_reg_b = y_packed_b[:, :_n]
+                            mask_b = y_packed_b[:, _n:]
+                        else:
+                            y_reg_b = None
+                            mask_b = None
                         reg_pred, cls_pred = training_model(X_b, stage)
                         loss = ce_loss(cls_pred, y_cls_b)
                         if reg_pred is not None and y_reg_b is not None:
-                            loss = loss + 0.5 * mse_loss(reg_pred, y_reg_b)
+                            _d2 = (reg_pred - y_reg_b) ** 2
+                            loss = loss + 0.5 * (_d2 * mask_b).sum() / mask_b.sum().clamp(min=1.0)
                         val_loss += loss.item()
                         if reg_pred is not None:
                             reg_preds_list.append(reg_pred.cpu().numpy())
                             reg_targets_list.append(y_reg_b.cpu().numpy())
+                            reg_masks_list.append(mask_b.cpu().numpy())
                         cls_preds_list.append(torch.argmax(cls_pred, dim=1).cpu().numpy())
                         cls_targets_list.append(y_cls_b.cpu().numpy())
 
@@ -702,9 +729,14 @@ def _retrain_worker():
                 if reg_preds_list:
                     reg_preds_arr = np.concatenate(reg_preds_list)
                     reg_targets_arr = np.concatenate(reg_targets_list)
-                    reg_preds_orig = np.expm1(new_y_scalers[y_cols[0]].inverse_transform(reg_preds_arr))
-                    reg_targets_orig = np.expm1(new_y_scalers[y_cols[0]].inverse_transform(reg_targets_arr))
-                    mae = mean_absolute_error(reg_targets_orig, reg_preds_orig)
+                    reg_masks_arr = np.concatenate(reg_masks_list)
+                    preds_orig = np.zeros_like(reg_preds_arr)
+                    targets_orig = np.zeros_like(reg_targets_arr)
+                    for j, col in enumerate(y_cols):
+                        preds_orig[:, j] = np.expm1(new_y_scalers[col].inverse_transform(reg_preds_arr[:, j:j+1]).ravel())
+                        targets_orig[:, j] = np.expm1(new_y_scalers[col].inverse_transform(reg_targets_arr[:, j:j+1]).ravel())
+                    _den = reg_masks_arr.sum()
+                    mae = float((np.abs(preds_orig - targets_orig) * reg_masks_arr).sum() / _den) if _den > 0 else float('inf')
                 else:
                     mae = float('inf')
                 cls_preds_arr = np.concatenate(cls_preds_list)
