@@ -155,3 +155,13 @@ export async function getRetrainHistory(): Promise<any[]> {
     return [];
   }
 }
+
+export async function exportDatabaseCsv(): Promise<string | null> {
+  try {
+    const res = await fetch(`${BASE_URL}/data/export`);
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
+}

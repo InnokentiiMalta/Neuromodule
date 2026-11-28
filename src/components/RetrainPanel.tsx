@@ -6,6 +6,7 @@ import {
   getRetrainHistory,
   setRetrainThreshold,
   resetModel,
+  exportDatabaseCsv,
   RetrainStatus,
   ModelInfo,
 } from '../api/backend';
@@ -22,6 +23,7 @@ export default function RetrainPanel() {
   const [exportPromptOpen, setExportPromptOpen] = useState(false);
   const [exportPass, setExportPass] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
+  const [pendingExport, setPendingExport] = useState<'metrics' | 'db' | null>(null);
 
   const loadInfo = async () => {
     const [st, info, hist] = await Promise.all([
@@ -97,6 +99,21 @@ export default function RetrainPanel() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleExportDb = async () => {
+    const csv = await exportDatabaseCsv();
+    if (csv === null) {
+      setError('Не удалось выгрузить базу.');
+      return;
+    }
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fire_data_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleExportMetrics = () => {
@@ -261,6 +278,7 @@ export default function RetrainPanel() {
       <button
         onClick={() => {
           setExportError(null);
+          setPendingExport('metrics');
           if (exportAuthed) {
             handleExportMetrics();
           } else {
@@ -271,6 +289,22 @@ export default function RetrainPanel() {
         className="px-3 py-1.5 text-[11px] bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded"
       >
         📥 Экспорт метрик ({history.length})
+      </button>
+
+      <button
+        onClick={() => {
+          setExportError(null);
+          setPendingExport('db');
+          if (exportAuthed) {
+            handleExportDb();
+          } else {
+            setExportPromptOpen(v => !v);
+          }
+        }}
+        disabled={(modelInfo?.total_rows ?? 0) === 0}
+        className="px-3 py-1.5 text-[11px] bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded"
+      >
+        💾 Скачать базу ({modelInfo?.total_rows ?? 0} строк)
       </button>
 
       {exportPromptOpen && !exportAuthed && (
@@ -292,7 +326,11 @@ export default function RetrainPanel() {
                   setExportPromptOpen(false);
                   setExportPass('');
                   setExportError(null);
-                  handleExportMetrics();
+                  if (pendingExport === 'db') {
+                    handleExportDb();
+                  } else {
+                    handleExportMetrics();
+                  }
                 } else {
                   setExportError('Неверный пароль.');
                 }

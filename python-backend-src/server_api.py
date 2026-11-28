@@ -1,5 +1,5 @@
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 import torch
 import torch.nn as nn  # Добавлен импорт torch.nn
 import pickle
@@ -1027,6 +1027,17 @@ async def data_status():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@app.get("/data/export")
+async def export_data():
+    """Отдаёт всю пользовательскую базу нормализованным CSV (13 колонок)."""
+    df = _load_user_df()
+    csv_text = df.to_csv(index=False, na_rep="")
+    return Response(
+        content="\ufeff" + csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=fire_data.csv"},
+    )
 @app.post("/median_values")
 async def get_median_values(filter_params: dict):
     try:
