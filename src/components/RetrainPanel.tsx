@@ -107,7 +107,8 @@ export default function RetrainPanel() {
       setError('Не удалось выгрузить базу.');
       return;
     }
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const withBom = csv.startsWith('\ufeff') ? csv : '\ufeff' + csv;
+    const blob = new Blob([withBom], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
