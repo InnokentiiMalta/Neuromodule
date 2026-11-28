@@ -18,6 +18,10 @@ export default function RetrainPanel() {
   const [error, setError] = useState<string | null>(null);
   const [thresholdInput, setThresholdInput] = useState<string>('');
   const [history, setHistory] = useState<any[]>([]);
+  const [exportAuthed, setExportAuthed] = useState(false);
+  const [exportPromptOpen, setExportPromptOpen] = useState(false);
+  const [exportPass, setExportPass] = useState('');
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const loadInfo = async () => {
     const [st, info, hist] = await Promise.all([
@@ -39,6 +43,8 @@ export default function RetrainPanel() {
       if (st && !st.running) {
         const info = await getModelInfo();
         setModelInfo(info);
+        const hist = await getRetrainHistory();
+        setHistory(hist);
       }
     }, 2000);
     return () => clearInterval(interval);
@@ -253,12 +259,52 @@ export default function RetrainPanel() {
       </div>
 
       <button
-        onClick={handleExportMetrics}
+        onClick={() => {
+          setExportError(null);
+          if (exportAuthed) {
+            handleExportMetrics();
+          } else {
+            setExportPromptOpen(v => !v);
+          }
+        }}
         disabled={history.length === 0}
         className="px-3 py-1.5 text-[11px] bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded"
       >
         📥 Экспорт метрик ({history.length})
       </button>
+
+      {exportPromptOpen && !exportAuthed && (
+        <div className="bg-gray-800/60 border border-gray-600/50 rounded-lg p-2 space-y-1.5">
+          <div className="text-[10px] text-gray-300">🔒 Введите пароль для экспорта метрик.</div>
+          <div className="text-[9px] text-gray-500 italic">Пароль получите у владельца.</div>
+          <div className="flex gap-1.5">
+            <input
+              type="password"
+              value={exportPass}
+              onChange={e => setExportPass(e.target.value)}
+              placeholder="Пароль"
+              className="flex-1 bg-gray-900/60 border border-gray-600/50 rounded px-2 py-1 text-[10px] text-gray-200"
+            />
+            <button
+              onClick={() => {
+                if (exportPass === 'победа!') {
+                  setExportAuthed(true);
+                  setExportPromptOpen(false);
+                  setExportPass('');
+                  setExportError(null);
+                  handleExportMetrics();
+                } else {
+                  setExportError('Неверный пароль.');
+                }
+              }}
+              className="px-2 py-1 text-[10px] bg-emerald-700 hover:bg-emerald-600 rounded"
+            >
+              OK
+            </button>
+          </div>
+          {exportError && <div className="text-[9px] text-red-300">{exportError}</div>}
+        </div>
+      )}
 
       {modelInfo?.source === 'user' && (
         <button
