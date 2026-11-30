@@ -239,7 +239,7 @@ def _append_row_to_csv(data: dict):
         encrypted = f.read()
     decrypted = fernet.decrypt(encrypted).decode("utf-8")
 
-    row = [str(data.get(col, 0)) for col in COLUMN_ORDER]
+    row = [("" if col not in data or data[col] is None else str(data[col])) for col in COLUMN_ORDER]
     new_row = ",".join(row) + "\n"
     updated = decrypted.rstrip("\n") + "\n" + new_row
 
@@ -986,7 +986,7 @@ async def receive_data(data: dict):
 
         # Авто-триггер дообучения (итерация 8)
         with _model_lock:
-            if not _retrain_status.get("running"):
+            if new_rows >= threshold and not _retrain_status.get("running"):
                 _retrain_status["running"] = True
                 thread = threading.Thread(target=_retrain_worker, daemon=True)
                 thread.start()

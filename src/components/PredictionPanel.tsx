@@ -115,6 +115,8 @@ export default function PredictionPanel({ onMapUpdate, onReset }: { onMapUpdate?
   const [error, setError] = useState<string | null>(null);
   const [finalSubmitted, setFinalSubmitted] = useLocalStorageState<boolean>('prediction_finalSubmitted', false);
   const [dataStatus, setDataStatus] = useState<{ total_rows: number; new_rows: number; threshold: number } | null>(null);
+  const [partialSentStage, setPartialSentStage] = useState<number>(-1);
+  const [partialNotice, setPartialNotice] = useState<string | null>(null);
   const paramsHashRef = useRef<string>('');
 
   useEffect(() => {
@@ -467,6 +469,9 @@ let planCursor = 0;
       finalData['Количество_специальных_пожарных_автомобилей_ед'] = currentActuals.asa + currentActuals.aso;
       finalData['Количество_пожарных_поездов_ед'] = currentActuals.trains;
       finalData['Всего_подано_пожарных_стволов_ед'] = currentActuals.stvols;
+      finalData['Количество_АСО_ед'] = currentActuals.aso;
+      finalData['Количество_АСА_ед'] = currentActuals.asa;
+      finalData['Количество_людей_ед'] = currentActuals.personnel;
       finalData['Время_тушения_мин'] =
         additionalParams['Время_локализации_пожара_мин'] +
         additionalParams['Время_ликвидации_открытого_горения_мин'];
@@ -474,6 +479,42 @@ let planCursor = 0;
       const result = await sendFinalData(finalData);
       console.log('[submitFinal] Server response:', result);
       setFinalSubmitted(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmitPartial = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const partial: Record<string, number> = {
+        ...initialParams,
+        'Количество_основных_пожарных_автомобилей_ед': currentActuals.ac,
+        'Количество_специальных_пожарных_автомобилей_ед': currentActuals.asa + currentActuals.aso,
+        'Количество_пожарных_поездов_ед': currentActuals.trains,
+        'Всего_подано_пожарных_стволов_ед': currentActuals.stvols,
+        'Количество_АСО_ед': currentActuals.aso,
+        'Количество_АСА_ед': currentActuals.asa,
+        'Количество_людей_ед': currentActuals.personnel,
+      };
+      if (currentStage >= 2) {
+        partial['Время_локализации_пожара_мин'] = additionalParams['Время_локализации_пожара_мин'];
+      }
+      if (currentStage >= 3) {
+        partial['Время_ликвидации_открытого_горения_мин'] = additionalParams['Время_ликвидации_открытого_горения_мин'];
+        partial['Время_тушения_мин'] =
+          additionalParams['Время_локализации_пожара_мин'] +
+          additionalParams['Время_ликвидации_открытого_горения_мин'];
+      }
+      if (currentStage >= 4) {
+        partial['Время_ликвидации_последствий_пожара_мин'] = additionalParams['Время_ликвидации_последствий_пожара_мин'];
+      }
+      const result = await sendFinalData(partial);
+      setPartialSentStage(currentStage);
+      setPartialNotice(`Промежуточные сведения отправлены (этап ${currentStage}). Всего строк: ${(result as any)?.total_rows ?? '—'}.`);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -504,6 +545,8 @@ let planCursor = 0;
     setWorkDate('');
     setWorkTime('');
     setFinalSubmitted(false);
+    setPartialSentStage(-1);
+    setPartialNotice(null);
     setError(null);
     // Сброс данных прогноза
     ['prediction_initialParams', 'prediction_additionalParams', 'prediction_currentStage',
@@ -819,6 +862,14 @@ let planCursor = 0;
           >
             {finalSubmitted ? '✓ Данные отправлены' : '💾 Отправка в базу данных'}
           </button>
+          <button
+            onClick={handleSubmitPartial}
+            disabled={currentStage < 1 || loading || partialSentStage >= currentStage}
+            className="w-full py-2 bg-sky-700 hover:bg-sky-600 disabled:opacity-40 rounded text-xs font-semibold"
+          >
+            📤 Отправить в дообучение (этап {currentStage})
+          </button>
+          {partialNotice && <div className="text-[10px] text-sky-300 mt-1">{partialNotice}</div>}
 
           {dataStatus && (
             <div className="mt-2 text-xs text-gray-400 text-center">
