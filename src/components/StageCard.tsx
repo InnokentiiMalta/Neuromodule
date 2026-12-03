@@ -34,6 +34,9 @@ interface StageCardProps {
   onPlaceForces?: () => void;
   onPlaceActuals?: () => void;
   onRollback?: (stageIndex: number) => void;
+  onSendStage?: () => void;
+  sendStageDisabled?: boolean;
+  sendStageDone?: boolean;
 }
 
 export default function StageCard({
@@ -61,6 +64,9 @@ export default function StageCard({
   onPlaceForces,
   onPlaceActuals,
   onRollback,
+  onSendStage,
+  sendStageDisabled,
+  sendStageDone,
 }: StageCardProps) {
   const isLocked = state === 'locked';
   const isFixed = state === 'fixed';
@@ -103,7 +109,19 @@ export default function StageCard({
     }`}>
       <div className="flex items-center justify-between mb-3">
         <h2 className="text-lg font-semibold">{stageLabel}</h2>
-        {statusBadge}
+        <div className="flex items-center gap-1.5">
+          {statusBadge}
+          {onSendStage && (
+            <button
+              onClick={onSendStage}
+              disabled={sendStageDisabled}
+              title="Отправить данные на дообучение на данном этапе"
+              className={`w-6 h-6 flex items-center justify-center rounded border text-[11px] leading-none transition-colors ${sendStageDone ? 'border-emerald-600/40 bg-emerald-900/20 text-emerald-300/70' : 'border-gray-600/40 bg-gray-700/30 text-gray-400 hover:bg-gray-600/50 hover:text-gray-200'} disabled:opacity-30`}
+            >
+              🧠
+            </button>
+          )}
+        </div>
       </div>
 
       {isFixed && onRollback && (

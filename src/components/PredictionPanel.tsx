@@ -117,6 +117,7 @@ export default function PredictionPanel({ onMapUpdate, onReset }: { onMapUpdate?
   const [dataStatus, setDataStatus] = useState<{ total_rows: number; new_rows: number; threshold: number } | null>(null);
   const [partialSentStage, setPartialSentStage] = useState<number>(-1);
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [stageSent, setStageSent] = useState<number[]>([]);
   const paramsHashRef = useRef<string>('');
 
   useEffect(() => {
@@ -522,6 +523,44 @@ let planCursor = 0;
     }
   };
 
+  const handleSubmitStage = async (stageIdx: number) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const a = stageActuals[stageIdx] ?? currentActuals;
+      const fixed = stageIdx + 1;
+      const partial: Record<string, number> = {
+        ...initialParams,
+        'Количество_основных_пожарных_автомобилей_ед': a.ac,
+        'Количество_специальных_пожарных_автомобилей_ед': a.asa + a.aso,
+        'Количество_пожарных_поездов_ед': a.trains,
+        'Всего_подано_пожарных_стволов_ед': a.stvols,
+        'Количество_АСО_ед': a.aso,
+        'Количество_АСА_ед': a.asa,
+        'Количество_людей_ед': a.personnel,
+      };
+      if (fixed >= 2) {
+        partial['Время_локализации_пожара_мин'] = additionalParams['Время_локализации_пожара_мин'];
+      }
+      if (fixed >= 3) {
+        partial['Время_ликвидации_открытого_горения_мин'] = additionalParams['Время_ликвидации_открытого_горения_мин'];
+        partial['Время_тушения_мин'] =
+          additionalParams['Время_локализации_пожара_мин'] +
+          additionalParams['Время_ликвидации_открытого_горения_мин'];
+      }
+      if (fixed >= 4) {
+        partial['Время_ликвидации_последствий_пожара_мин'] = additionalParams['Время_ликвидации_последствий_пожара_мин'];
+      }
+      const result = await sendFinalData(partial);
+      setStageSent(prev => (prev.includes(stageIdx) ? prev : [...prev, stageIdx]));
+      setPartialNotice(`Данные этапа ${fixed} отправлены на дообучение. Всего строк: ${(result as any)?.total_rows ?? '—'}.`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleNewFire = () => {
     if (!confirm('Начать новый пожар? Все введённые данные будут удалены.')) return;
     setInitialParams({
@@ -547,6 +586,7 @@ let planCursor = 0;
     setFinalSubmitted(false);
     setPartialSentStage(-1);
     setPartialNotice(null);
+    setStageSent([]);
     setError(null);
     // Сброс данных прогноза
     ['prediction_initialParams', 'prediction_additionalParams', 'prediction_currentStage',
@@ -739,6 +779,9 @@ let planCursor = 0;
                 onPlaceForces={() => handlePlaceForces(stageIdx, false)}
                 onPlaceActuals={() => handlePlaceForces(stageIdx, true)}
                 onRollback={handleRollback}
+                onSendStage={() => handleSubmitStage(stageIdx)}
+                sendStageDisabled={loading || stageIdx >= currentStage || stageSent.includes(stageIdx)}
+                sendStageDone={stageSent.includes(stageIdx)}
               />
             );
           })}
