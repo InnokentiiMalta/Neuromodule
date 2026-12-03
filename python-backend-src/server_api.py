@@ -332,6 +332,13 @@ class FirePredictionNN(torch.nn.Module):
         cls_output = self.classification_heads[stage](x)
         return reg_output, cls_output
 
+def _normalize_scalers(d: dict) -> dict:
+    """Приводит ключи скалеров этапов к целым 0..3 (совместимо со старыми 'stage1'..'stage4')."""
+    if any(isinstance(k, str) for k in d):
+        return {int(str(k).replace('stage', '').strip()) - 1: v for k, v in d.items()}
+    return d
+
+
 # Загрузка модели и скалеров
 try:
     input_sizes = [5, 6, 7, 8]
@@ -340,7 +347,7 @@ try:
     model.eval()
     with open(get_active_model_path("scalers.pkl"), "rb") as f:
         scaler_data = pickle.load(f)
-        scalers = scaler_data["scalers"]
+        scalers = _normalize_scalers(scaler_data["scalers"])
         y_scalers = scaler_data["y_scalers"]
     print("Модель и скалеры успешно загружены")
 except Exception as e:
@@ -356,7 +363,7 @@ def _reload_model_and_scalers():
         model.eval()
         with open(get_active_model_path("scalers.pkl"), "rb") as f:
             data = pickle.load(f)
-            scalers = data["scalers"]
+            scalers = _normalize_scalers(data["scalers"])
             y_scalers = data["y_scalers"]
         print("[RETRAIN] Модель и скалеры перезагружены", flush=True)
         return True
@@ -637,9 +644,9 @@ def _retrain_worker():
                     X, y_cls, test_size=0.2, random_state=42, stratify=y_cls
                 )
 
-            new_scalers[f'stage{stage+1}'] = StandardScaler()
-            X_train_scaled = new_scalers[f'stage{stage+1}'].fit_transform(X_train)
-            X_val_scaled = new_scalers[f'stage{stage+1}'].transform(X_val)
+            new_scalers[stage] = StandardScaler()
+            X_train_scaled = new_scalers[stage].fit_transform(X_train)
+            X_val_scaled = new_scalers[stage].transform(X_val)
 
             X_train_t = torch.tensor(X_train_scaled, dtype=torch.float32)
             X_val_t = torch.tensor(X_val_scaled, dtype=torch.float32)
