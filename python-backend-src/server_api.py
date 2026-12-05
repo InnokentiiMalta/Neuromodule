@@ -164,9 +164,20 @@ CSV_COLUMNS = [
     'Количество_основных_пожарных_автомобилей_ед',
     'Количество_специальных_пожарных_автомобилей_ед',
     'Количество_пожарных_поездов_ед', 'Всего_подано_пожарных_стволов_ед',
-    'Количество_АСО_ед', 'Количество_АСА_ед', 'Количество_людей_ед',
+    'Количество_АСО_ед', 'Количество_АСА_ед', 'Количество_людей_ед', 'Идентификатор_пожара',
 ]
 
+
+def _map_row(fields, old_header):
+    """Сопоставляет строку любой известной ширины (14/13/10/заголовок) с CSV_COLUMNS."""
+    n = len(fields)
+    if n == len(CSV_COLUMNS):
+        return list(fields)
+    for cand in (old_header, CSV_COLUMNS[:13], CSV_COLUMNS[:10]):
+        if len(cand) == n:
+            d = dict(zip(cand, fields))
+            return [d.get(c, "") for c in CSV_COLUMNS]
+    return None
 
 def _load_user_df():
     path = os.path.join(get_user_data_dir(), "fire_data_test_encrypted.bin")
@@ -180,12 +191,8 @@ def _load_user_df():
     rows = []
     for line in lines[1:]:
         fields = line.split(",")
-        if len(fields) == len(CSV_COLUMNS):
-            vals = fields
-        elif len(fields) == len(old_header):
-            d = dict(zip(old_header, fields))
-            vals = [d.get(c, "") for c in CSV_COLUMNS]
-        else:
+        vals = _map_row(fields, old_header)
+        if vals is None:
             continue
         rows.append(vals)
     df = pd.DataFrame(rows, columns=CSV_COLUMNS)
@@ -225,27 +232,64 @@ COLUMN_ORDER = [
     'Количество_основных_пожарных_автомобилей_ед',
     'Количество_специальных_пожарных_автомобилей_ед',
     'Количество_пожарных_поездов_ед', 'Всего_подано_пожарных_стволов_ед',
-    'Количество_АСО_ед', 'Количество_АСА_ед', 'Количество_людей_ед',
+    'Количество_АСО_ед', 'Количество_АСА_ед', 'Количество_людей_ед', 'Идентификатор_пожара',
 ]
 
-def _append_row_to_csv(data: dict):
-    """Добавляет строку в CSV. data — dict с ключами из COLUMN_ORDER."""
+def _upsert_row(data: dict):
+    """Создаёт или дополняет строку пожара по Идентификатор_пожара.
+    Пустые/отсутствующие значения не затирают ранее сохранённые."""
+    fire_id = str(data.get('Идентификатор_пожара', '') or '').strip()
     csv_path = get_writable_csv_path()
-    key_path = get_writable_key_path()
-    with open(key_path, "rb") as kf:
-        key = kf.read()
-    fernet = Fernet(key)
     with open(csv_path, "rb") as f:
         encrypted = f.read()
-    decrypted = fernet.decrypt(encrypted).decode("utf-8")
+    text = _fernet().decrypt(encrypted).decode("utf-8")
+    lines = [l for l in text.splitlines() if l.strip()]
+    old_header = lines[0].split(",") if lines else list(CSV_COLUMNS)
 
-    row = [("" if col not in data or data[col] is None else str(data[col])) for col in COLUMN_ORDER]
-    new_row = ",".join(row) + "\n"
-    updated = decrypted.rstrip("\n") + "\n" + new_row
+    rows = []
+    for line in lines[1:]:
+        fields = line.split(",")
+        vals = _map_row(fields, old_header)
+        if vals is None:
+            continue
+        rows.append(vals)
 
-    encrypted_updated = fernet.encrypt(updated.encode("utf-8"))
+    try:
+        id_idx = CSV_COLUMNS.index('Идентификатор_пожара')
+    except ValueError:
+        id_idx = None
+
+    incoming = {}
+    for col in CSV_COLUMNS:
+        if col == 'Идентификатор_пожара':
+            continue
+        v = data.get(col, None)
+        if v is not None and str(v) != "":
+            incoming[col] = str(v)
+
+    target = None
+    if fire_id and id_idx is not None:
+        for r in rows:
+            if r[id_idx] == fire_id:
+                target = r
+                break
+
+    if target is None:
+        target = ["" for _ in CSV_COLUMNS]
+        if id_idx is not None:
+            target[id_idx] = fire_id
+        rows.append(target)
+
+    for col, val in incoming.items():
+        target[CSV_COLUMNS.index(col)] = val
+
+    out = ",".join(CSV_COLUMNS) + "\n" + "\n".join(",".join(r) for r in rows) + "\n"
     with open(csv_path, "wb") as f:
-        f.write(encrypted_updated)
+        f.write(_fernet().encrypt(out.encode("utf-8")))
+
+def _append_row_to_csv(data: dict):
+    """Совместимость: запись без идентификатора — просто добавление строки."""
+    _upsert_row(data)
 
 
 app = FastAPI()

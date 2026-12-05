@@ -47,7 +47,7 @@ export function getMedianValues(filterParams: unknown) {
   return request('/median_values', filterParams);
 }
 
-export async function sendFinalData(data: Record<string, number>) {
+export async function sendFinalData(data: Record<string, number | string>) {
   return request('/data', data, 1, 0);
 }
 

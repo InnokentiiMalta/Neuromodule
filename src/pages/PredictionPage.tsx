@@ -96,6 +96,15 @@ const PARAM_ORDER = [
   'Количество_пожарных_поездов_ед',
 ];
 
+function getOrCreateFireId(): string {
+  let id = localStorage.getItem('prediction_fireId');
+  if (!id) {
+    id = `f-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem('prediction_fireId', id);
+  }
+  return id;
+}
+
 export default function PredictionPage({ onMapUpdate }: { onMapUpdate?: () => void } = {}) {
   const [initialParams, setInitialParams] = useLocalStorageState<InitialParams>('prediction_initialParams', DEFAULT_INITIAL_PARAMS);
 
@@ -115,9 +124,9 @@ export default function PredictionPage({ onMapUpdate }: { onMapUpdate?: () => vo
   const [error, setError] = useState<string | null>(null);
   const [finalSubmitted, setFinalSubmitted] = useLocalStorageState<boolean>('prediction_finalSubmitted', false);
   const [dataStatus, setDataStatus] = useState<{ total_rows: number; new_rows: number; threshold: number } | null>(null);
-  const [partialSentStage, setPartialSentStage] = useState<number>(-1);
+  const [partialSentStage, setPartialSentStage] = useLocalStorageState<number>('prediction_partialSentStage', -1);
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
-  const [stageSent, setStageSent] = useState<number[]>([]);
+  const [stageSent, setStageSent] = useLocalStorageState<number[]>('prediction_stageSent', []);
   const paramsHashRef = useRef<string>('');
 
   useEffect(() => {
@@ -460,8 +469,9 @@ let planCursor = 0;
     setLoading(true);
     setError(null);
     try {
-      const finalData: Record<string, number> = {
+      const finalData: Record<string, number | string> = {
         ...initialParams,
+        'Идентификатор_пожара': getOrCreateFireId(),
         'Время_локализации_пожара_мин': additionalParams['Время_локализации_пожара_мин'],
         'Время_ликвидации_открытого_горения_мин': additionalParams['Время_ликвидации_открытого_горения_мин'],
         'Время_ликвидации_последствий_пожара_мин': additionalParams['Время_ликвидации_последствий_пожара_мин'],
@@ -491,8 +501,9 @@ let planCursor = 0;
     setLoading(true);
     setError(null);
     try {
-      const partial: Record<string, number> = {
+      const partial: Record<string, number | string> = {
         ...initialParams,
+        'Идентификатор_пожара': getOrCreateFireId(),
         'Количество_основных_пожарных_автомобилей_ед': currentActuals.ac,
         'Количество_специальных_пожарных_автомобилей_ед': currentActuals.asa + currentActuals.aso,
         'Количество_пожарных_поездов_ед': currentActuals.trains,
@@ -529,8 +540,9 @@ let planCursor = 0;
     try {
       const a = stageActuals[stageIdx] ?? currentActuals;
       const fixed = stageIdx + 1;
-      const partial: Record<string, number> = {
+      const partial: Record<string, number | string> = {
         ...initialParams,
+        'Идентификатор_пожара': getOrCreateFireId(),
         'Количество_основных_пожарных_автомобилей_ед': a.ac,
         'Количество_специальных_пожарных_автомобилей_ед': a.asa + a.aso,
         'Количество_пожарных_поездов_ед': a.trains,
@@ -588,10 +600,12 @@ let planCursor = 0;
     setPartialNotice(null);
     setStageSent([]);
     setError(null);
+    localStorage.removeItem('prediction_fireId');
     // Сброс данных прогноза
     ['prediction_initialParams', 'prediction_additionalParams', 'prediction_currentStage',
      'prediction_stageResults', 'prediction_workDate', 'prediction_workTime',
-     'prediction_finalSubmitted', 'prediction_stageActuals', 'prediction_currentActuals'].forEach(k => localStorage.removeItem(k));
+     'prediction_finalSubmitted', 'prediction_stageActuals', 'prediction_currentActuals',
+     'prediction_stageSent', 'prediction_partialSentStage'].forEach(k => localStorage.removeItem(k));
     // Сброс обстановки карты
     ['map_wagons', 'map_fireSource', 'map_obstacles', 'map_deployment',
      'map_manualUnits', 'map_fireTrains', 'map_waterSources', 'map_resources',
