@@ -59,63 +59,73 @@ def get_writable_key_path():
 
 
 def _migrate_csv_if_needed():
-    """Расширяет старый CSV (10 колонок) до нового формата (13 колонок).
-    Для старых строк АСО/АСА/Люди вычисляются по формулам:
-    Л/С = Стволы * 1 + АЦ * 4
-    АСО = 1, если номер строки (idx+1) кратен 13, иначе 0
-    АСА = Спецтехника - АСО
-    """
+    """Однократно приводит CSV к схеме CSV_COLUMNS. Идемпотентно."""
     try:
         csv_path = get_writable_csv_path()
-        key_path = get_writable_key_path()
-        with open(key_path, "rb") as kf:
-            key = kf.read()
-        fernet = Fernet(key)
         with open(csv_path, "rb") as f:
             encrypted = f.read()
-        decrypted = fernet.decrypt(encrypted).decode("utf-8")
-        
-        lines = decrypted.strip().split("\n")
+        text = _fernet().decrypt(encrypted).decode("utf-8")
+        lines = [l for l in text.splitlines() if l.strip()]
         if not lines:
             return
-        
-        header_cols = len(lines[0].split(","))
-        if header_cols >= 13:
-            # Уже расширен
+        old_header = lines[0].split(",")
+        if old_header == list(CSV_COLUMNS):
             return
-        
-        print(f"[MIGRATE] CSV has {header_cols} cols, migrating to 13...", flush=True)
-        new_lines = []
-        
-        for idx, line in enumerate(lines):
-            parts = line.split(",")
-            if idx == 0:
-                # Заголовок: добавляем новые имена
-                parts += ["Количество_АСО_ед", "Количество_АСА_ед", "Количество_людей_ед"]
-            else:
-                # Данные: 10 старых колонок
-                # parts[6] = АЦ, parts[7] = Спецтехника, parts[9] = Стволы
-                try:
-                    ac = int(float(parts[6]))
-                    spec = int(float(parts[7]))
-                    stvols = int(float(parts[9]))
-                except (ValueError, IndexError):
-                    ac, spec, stvols = 0, 0, 0
-                
-                aso = 1 if (idx % 13 == 0) else 0
-                asa = max(0, spec - aso)
-                personnel = stvols * 1 + ac * 4
-                
-                parts += [str(aso), str(asa), str(personnel)]
-            new_lines.append(",".join(parts))
-        
-        updated = "\n".join(new_lines) + "\n"
-        encrypted_updated = fernet.encrypt(updated.encode("utf-8"))
+        rows = []
+        for line in lines[1:]:
+            vals = _map_row(line.split(","), old_header)
+            if vals is None:
+                continue
+            rows.append(vals)
+        out = ",".join(CSV_COLUMNS) + "\n" + "\n".join(",".join(r) for r in rows) + "\n"
         with open(csv_path, "wb") as f:
-            f.write(encrypted_updated)
-        print(f"[MIGRATE] Done. Rows: {len(new_lines) - 1}", flush=True)
+            f.write(_fernet().encrypt(out.encode("utf-8")))
+        print(f"[MIGRATE] CSV приведён к {len(CSV_COLUMNS)} колонкам, строк: {len(rows)}", flush=True)
     except Exception as e:
         print(f"[MIGRATE ERROR] {e}", flush=True)
+
+def _cleanup_synthetic_columns():
+    """Однократно: АСО/АСА очищаются во всех строках; люди сохраняются
+    в первых 10000 строках и в строках с идентификатором пожара."""
+    try:
+        state = _load_retrain_state()
+        if state.get("synthetic_cleanup_done"):
+            return
+        csv_path = get_writable_csv_path()
+        try:
+            shutil.copy2(csv_path, csv_path + ".precleanup.bak")
+        except Exception:
+            pass
+        with open(csv_path, "rb") as f:
+            encrypted = f.read()
+        text = _fernet().decrypt(encrypted).decode("utf-8")
+        lines = [l for l in text.splitlines() if l.strip()]
+        if not lines:
+            return
+        old_header = lines[0].split(",")
+        rows = []
+        for line in lines[1:]:
+            vals = _map_row(line.split(","), old_header)
+            if vals is None:
+                continue
+            rows.append(vals)
+        i_aso = CSV_COLUMNS.index('Количество_АСО_ед')
+        i_asa = CSV_COLUMNS.index('Количество_АСА_ед')
+        i_ppl = CSV_COLUMNS.index('Количество_людей_ед')
+        i_id = CSV_COLUMNS.index('Идентификатор_пожара')
+        for idx, r in enumerate(rows):
+            r[i_aso] = ""
+            r[i_asa] = ""
+            if idx >= 10000 and not str(r[i_id]).strip():
+                r[i_ppl] = ""
+        out = ",".join(CSV_COLUMNS) + "\n" + "\n".join(",".join(r) for r in rows) + "\n"
+        with open(csv_path, "wb") as f:
+            f.write(_fernet().encrypt(out.encode("utf-8")))
+        state["synthetic_cleanup_done"] = True
+        _save_retrain_state(state)
+        print(f"[CLEANUP] АСО/АСА очищены во всех строках; люди оставлены в первых 10000 и в строках с id. Строк: {len(rows)}", flush=True)
+    except Exception as e:
+        print(f"[CLEANUP ERROR] {e}", flush=True)
 
 
 def get_writable_model_path(filename: str) -> str:
@@ -298,6 +308,13 @@ app = FastAPI()
 @app.on_event("startup")
 async def _startup_migrate():
     _migrate_csv_if_needed()
+    _cleanup_synthetic_columns()
+    state = _load_retrain_state()
+    total = _count_csv_rows()
+    if state.get("rows_at_last_retrain", 0) > total:
+        state["rows_at_last_retrain"] = total
+        _save_retrain_state(state)
+        print(f"[MIGRATE] rows_at_last_retrain скорректирован до {total}", flush=True)
 
 
 app.add_middleware(
@@ -990,13 +1007,14 @@ async def model_info():
         user_model_path = os.path.join(get_user_data_dir(), "fire_prediction_model.pth")
         is_user_model = os.path.exists(user_model_path)
         state = _load_retrain_state()
+        total = _count_csv_rows()
         return {
             "source": "user" if is_user_model else "bundled",
             "retrain_count": state.get("retrain_count", 0),
             "last_retrain_at": state.get("last_retrain_at"),
             "threshold": state.get("threshold", 25),
-            "total_rows": _count_csv_rows(),
-            "new_rows": _count_csv_rows() - state.get("rows_at_last_retrain", 0),
+            "total_rows": total,
+            "new_rows": max(0, total - state.get("rows_at_last_retrain", 0)),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1030,7 +1048,7 @@ async def receive_data(data: dict):
             _append_row_to_csv(data_clipped)
             total = _count_csv_rows()
             state = _load_retrain_state()
-            new_rows = total - state["rows_at_last_retrain"]
+            new_rows = max(0, total - state["rows_at_last_retrain"])
             threshold = state["threshold"]
 
         auto_retrain_started = False
@@ -1067,7 +1085,7 @@ async def data_status():
     try:
         total = _count_csv_rows()
         state = _load_retrain_state()
-        new_rows = total - state["rows_at_last_retrain"]
+        new_rows = max(0, total - state["rows_at_last_retrain"])
         return {
             "total_rows": total,
             "new_rows": new_rows,

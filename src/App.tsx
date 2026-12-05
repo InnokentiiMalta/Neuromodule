@@ -1687,6 +1687,7 @@ export default function App() {
                  'prediction_stageResults', 'prediction_workDate', 'prediction_workTime',
                  'prediction_finalSubmitted',
                   'prediction_stageActuals', 'prediction_currentActuals',
+                 'prediction_stageSent', 'prediction_partialSentStage', 'prediction_fireId',
                  'map_wagons', 'map_fireSource', 'map_obstacles', 'map_deployment',
                  'map_manualUnits', 'map_fireTrains', 'map_waterSources', 'map_resources',
                  'map_useCustomResources', 'map_customPositions', 'map_customPumpPositions',
