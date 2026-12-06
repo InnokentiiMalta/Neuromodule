@@ -81,6 +81,17 @@ function isValidTime(s: string): boolean {
 export function usePredictionSummary(): PredictionSummary {
   const [summary, setSummary] = useState<PredictionSummary>(EMPTY);
 
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => setTick(v => v + 1), 1000);
+    const onFocus = () => setTick(v => v + 1);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
   useEffect(() => {
     const currentStage = safeParse<number>(localStorage.getItem('prediction_currentStage'), 0);
     const stageResults = safeParse<(StageResult | null)[]>(
@@ -165,7 +176,7 @@ export function usePredictionSummary(): PredictionSummary {
       sunsetTime: formatHour(asoCheck.sunsetHour),
       sunriseTime: formatHour(asoCheck.sunriseHour),
     });
-  }, []);
+  }, [tick]);
 
   return summary;
 }

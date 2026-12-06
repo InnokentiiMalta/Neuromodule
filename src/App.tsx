@@ -6,6 +6,8 @@ import ServerStatus from './components/ServerStatus';
 import RecommendationPanel from './components/RecommendationPanel';
 import PredictionPanel, { DEFAULT_INITIAL_PARAMS } from './components/PredictionPanel';
 import RetrainPanel from './components/RetrainPanel';
+import MapCompass from './components/MapCompass';
+import MapScaleBar from './components/MapScaleBar';
 import { APP_VERSION } from './version';
 import { Link } from 'react-router-dom';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
@@ -556,10 +558,24 @@ export default function App() {
   const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
   const [isSelecting, setIsSelecting] = useState(false);
   const [scale, setScale] = useLocalStorageState<number>('map_scale', 1);
+  const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
+  const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit', 1);
+  const [mapPxWidth, setMapPxWidth] = useState(0);
   const [panOffset, setPanOffset] = useLocalStorageState<{ x: number; y: number }>('map_panOffset', { x: 0, y: 0 });
   const [panStart, setPanStart] = useState<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const [rulerPoints, setRulerPoints] = useState<Array<{ x: number; y: number }>>([]);
   const svgRef = useRef<SVGSVGElement>(null);
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const update = () => setMapPxWidth(el.getBoundingClientRect().width);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('resize', update);
+    return () => { ro.disconnect(); window.removeEventListener('resize', update); };
+  }, []);
   const dragNozzlesRef = useRef<Array<{ x: number; y: number }> | null>(null);
   const dragFreeRef = useRef<Array<{ x: number; y: number }> | null>(null);
 
@@ -1682,13 +1698,15 @@ export default function App() {
                 setCustomPumpPositions({});
                 setFireTrainPTW({});
                 setScale(1);
+                setNorthAngle(0);
                 setToolMode('none');
                 ['prediction_initialParams', 'prediction_additionalParams', 'prediction_currentStage',
                  'prediction_stageResults', 'prediction_workDate', 'prediction_workTime',
                  'prediction_finalSubmitted',
                   'prediction_stageActuals', 'prediction_currentActuals',
-                 'prediction_stageSent', 'prediction_partialSentStage', 'prediction_fireId',
-                 'map_wagons', 'map_fireSource', 'map_obstacles', 'map_deployment',
+                  'map_northAngle',
+                  'prediction_stageSent', 'prediction_partialSentStage', 'prediction_fireId',
+                  'map_wagons', 'map_fireSource', 'map_obstacles', 'map_deployment',
                  'map_manualUnits', 'map_fireTrains', 'map_waterSources', 'map_resources',
                  'map_useCustomResources', 'map_customPositions', 'map_customPumpPositions',
                  'map_fireTrainPTW', 'map_scale'].forEach(k => localStorage.removeItem(k));
@@ -3335,24 +3353,18 @@ export default function App() {
               })}
             </svg>
 
-            {/* Компас — фиксированный */}
-            <div className="absolute top-4 right-4 pointer-events-none z-10">
-              <svg width="50" height="50" viewBox="-25 -25 50 50">
-                <circle cx="0" cy="0" r="20" fill="rgba(0,0,0,0.7)" stroke="#555" strokeWidth="1" />
-                <polygon points="0,-14 -3,0 0,-4 3,0" fill="#ff4444" />
-                <polygon points="0,14 -3,0 0,4 3,0" fill="#ccc" />
-                <text x="0" y="-15" textAnchor="middle" fill="#ff6666" fontSize="6" fontWeight="bold">С</text>
-              </svg>
+            <div className="pointer-events-none absolute right-3 top-3 z-20">
+              <div className="pointer-events-auto">
+                <MapCompass angle={northAngle} onChange={setNorthAngle} />
+              </div>
             </div>
-
-            {/* Шкала масштаба — фиксированная */}
-            <div className="absolute bottom-4 left-4 pointer-events-none z-10 bg-black/40 rounded px-2 py-1">
-              <svg width="120" height="22" viewBox="0 0 120 22">
-                <line x1="10" y1="8" x2="110" y2="8" stroke="#ccc" strokeWidth="2" />
-                <line x1="10" y1="4" x2="10" y2="12" stroke="#ccc" strokeWidth="2" />
-                <line x1="110" y1="4" x2="110" y2="12" stroke="#ccc" strokeWidth="2" />
-                <text x="60" y="20" textAnchor="middle" fill="#ccc" fontSize="9" fontFamily="sans-serif">≈ 50 м</text>
-              </svg>
+            <div className="pointer-events-none absolute bottom-3 left-3 z-20">
+              <MapScaleBar
+                scale={scale}
+                svgWidthPx={mapPxWidth}
+                metersPerUnit={metersPerUnit}
+                onMetersPerUnitChange={setMetersPerUnit}
+              />
             </div>
 
             {placingUnit && (
@@ -3427,7 +3439,7 @@ export default function App() {
           <div className="flex-1 overflow-y-auto">
             {rightPanelTab === 'map' ? (
               <>
-                <RecommendationPanel />
+                <RecommendationPanel key={panelResetKey} />
                 <PredictionPanel key={`${resetCounter}-${panelResetKey}`} onMapUpdate={handleMapUpdate} onReset={() => setPanelResetKey(prev => prev + 1)} />
               </>
             ) : (
