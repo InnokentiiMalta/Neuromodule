@@ -4,6 +4,7 @@ interface MapScaleBarProps {
   scale: number; svgWidthPx: number; metersPerUnit: number;
   onMetersPerUnitChange: (v: number) => void;
   baseWidth?: number; maxBarPx?: number;
+  defaultMetersPerUnit: number;
 }
 
 function niceMeters(raw: number): number {
@@ -15,7 +16,7 @@ function niceMeters(raw: number): number {
 
 export default function MapScaleBar({
   scale, svgWidthPx, metersPerUnit, onMetersPerUnitChange,
-  baseWidth = 1000, maxBarPx = 120,
+  baseWidth = 1000, maxBarPx = 120, defaultMetersPerUnit,
 }: MapScaleBarProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(metersPerUnit));
@@ -62,12 +63,22 @@ export default function MapScaleBar({
               м
             </span>
           ) : (
-            <button
-              onClick={() => { setDraft(String(metersPerUnit)); setEditing(true); }}
-              title="Калибровка: сколько метров в одной единице карты"
-              className="rounded px-1 py-0.5 hover:bg-white/5 hover:text-slate-300">
-              1 ед = {metersPerUnit} м
-            </button>
+            <span className="flex items-center gap-1">
+              <button
+                onClick={() => { setDraft(String(metersPerUnit)); setEditing(true); }}
+                title="Калибровка: сколько метров в одной единице карты"
+                className="rounded px-1 py-0.5 hover:bg-white/5 hover:text-slate-300">
+                1 ед = {metersPerUnit} м
+              </button>
+              {metersPerUnit !== defaultMetersPerUnit && (
+                <button
+                  onClick={() => onMetersPerUnitChange(defaultMetersPerUnit)}
+                  title="Вернуть эталонную калибровку карты"
+                  className="rounded px-1 py-0.5 text-slate-500 hover:bg-white/5 hover:text-slate-300">
+                  ↺
+                </button>
+              )}
+            </span>
           )}
         </div>
       </div>

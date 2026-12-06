@@ -501,6 +501,8 @@ function routeHoseAlongCorridor(
   
   return { path, branchPoint: { x: branchX, y: branchY }, nozzles, branchConnections, branchPaths };}
 
+const METERS_PER_UNIT = 0.5;
+
 export default function App() {
   const [wagons, setWagons] = useLocalStorageState<Wagon[]>('map_wagons', generateDefaultWagons());
   const [fireSource, setFireSource] = useLocalStorageState<FireSource | null>('map_fireSource', null);
@@ -559,7 +561,7 @@ export default function App() {
   const [isSelecting, setIsSelecting] = useState(false);
   const [scale, setScale] = useLocalStorageState<number>('map_scale', 1);
   const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
-  const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit', 1);
+  const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit_v2', METERS_PER_UNIT);
   const [mapPxWidth, setMapPxWidth] = useState(0);
   const [panOffset, setPanOffset] = useLocalStorageState<{ x: number; y: number }>('map_panOffset', { x: 0, y: 0 });
   const [panStart, setPanStart] = useState<{ x: number; y: number; panX: number; panY: number } | null>(null);
@@ -3237,7 +3239,7 @@ export default function App() {
                           const dx = rulerPoints[1].x - rulerPoints[0].x;
                           const dy = rulerPoints[1].y - rulerPoints[0].y;
                           const distance = Math.sqrt(dx * dx + dy * dy);
-                          const meters = (distance * 0.5).toFixed(1);
+                          const meters = (distance * METERS_PER_UNIT).toFixed(1);
                           return `${meters} м`;
                         })()}
                       </text>
@@ -3364,6 +3366,7 @@ export default function App() {
                 svgWidthPx={mapPxWidth}
                 metersPerUnit={metersPerUnit}
                 onMetersPerUnitChange={setMetersPerUnit}
+                defaultMetersPerUnit={METERS_PER_UNIT}
               />
             </div>
 
