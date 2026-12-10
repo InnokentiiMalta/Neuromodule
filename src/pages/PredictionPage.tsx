@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { computeCrewComposition, clampUnitCount } from '../utils/crew';
+import { allocateNozzles } from '../utils/nozzles';
 import { Link } from 'react-router-dom';
 import { predictStage, sendFinalData, getDataStatus } from '../api/backend';
 import { useLocalStorageState } from '../hooks/useLocalStorageState';
@@ -126,6 +127,7 @@ export default function PredictionPage({ onMapUpdate }: { onMapUpdate?: () => vo
   const [dataStatus, setDataStatus] = useState<{ total_rows: number; new_rows: number; threshold: number } | null>(null);
   const [partialSentStage, setPartialSentStage] = useLocalStorageState<number>('prediction_partialSentStage', -1);
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [nozzleOverflow, setNozzleOverflow] = useState<number>(0);
   const [stageSent, setStageSent] = useLocalStorageState<number[]>('prediction_stageSent', []);
   const paramsHashRef = useRef<string>('');
 
@@ -255,21 +257,32 @@ export default function PredictionPage({ onMapUpdate }: { onMapUpdate?: () => vo
     const asaCount = clampUnitCount('asa', asa);
     const asoCount = clampUnitCount('aso', aso);
 
-    // Стволы делим только между АЦ и АСА (АСО не подает стволы)
-    const totalVehicles = acCount + asaCount;
-    
-    // Распределяем стволы (в том числе по несколько на одну машину, если их больше)
-    const supplyTotal = acCount + asaCount;
-const nozzlePlan: number[] = new Array(supplyTotal + asoCount).fill(0);
-const firstPass = Math.min(stvols, supplyTotal, 4);
-for (let i = 0; i < firstPass; i++) nozzlePlan[i] = 1;
-let extra = Math.max(0, Math.min(stvols, 8) - firstPass);
-for (let i = 0; i < firstPass && extra > 0; i++) { nozzlePlan[i] += 1; extra--; }
-let planCursor = 0;
-    const unitCount = supplyTotal + asoCount;
+    // Стволы делятся только между АЦ и АСА (АСО не подает стволы)
+    const roadVehicleCount = acCount + asaCount;
+    const totalVehicles = roadVehicleCount;
+
+    // Поезд: вклад в стволы (distributePersonnel('train', 2).nozzles = 1 на поезд)
+    const trainNozzles = computeCrewComposition('train', 2).nozzles * clampUnitCount('train', trains);
+
+    // Генерируем id дорожных единиц заранее для allocateNozzles
+    const roadUnitIds: string[] = [];
+    for (let i = 0; i < acCount; i++) roadUnitIds.push(`ac-${i}`);
+    for (let i = 0; i < asaCount; i++) roadUnitIds.push(`asa-${i}`);
+
+    const allocation = allocateNozzles(stvols, trainNozzles, roadUnitIds);
+    if (allocation.overflow > 0) setNozzleOverflow(allocation.overflow);
+    else setNozzleOverflow(0);
+
+    // planCursor будет индексировать roadNozzles в том же порядке: ac[0..acCount-1], asa[0..asaCount-1]
+    const roadNozzles: number[] = [];
+    for (let i = 0; i < acCount; i++) roadNozzles.push(allocation.perUnit[`ac-${i}`] ?? 0);
+    for (let i = 0; i < asaCount; i++) roadNozzles.push(allocation.perUnit[`asa-${i}`] ?? 0);
+    let planCursor = 0;
+
+    const unitCount = roadVehicleCount + asoCount;
     const crewPlan: number[] = new Array(unitCount).fill(0);
-    for (let i = 0; i < supplyTotal; i++) crewPlan[i] = nozzlePlan[i] + 1;
-    for (let i = supplyTotal; i < unitCount; i++) crewPlan[i] = 3;
+    for (let i = 0; i < roadVehicleCount; i++) crewPlan[i] = roadNozzles[i] + 1;
+    for (let i = roadVehicleCount; i < unitCount; i++) crewPlan[i] = 3;
 
     const trainReserve = 2 * clampUnitCount('train', trains);
     let pool = Math.max(0, totalPersonnel - trainReserve);
@@ -277,23 +290,23 @@ let planCursor = 0;
 
     while (needSum > pool) {
       let idx = -1;
-      for (let i = supplyTotal - 1; i >= 0; i--) { if (nozzlePlan[i] > 0) { idx = i; break; } }
+      for (let i = roadVehicleCount - 1; i >= 0; i--) { if (roadNozzles[i] > 0) { idx = i; break; } }
       if (idx < 0) break;
-      nozzlePlan[idx]--; crewPlan[idx]--; needSum--;
+      roadNozzles[idx]--; crewPlan[idx]--; needSum--;
     }
     for (let i = unitCount - 1; i >= 0 && needSum > pool; i--) {
       const take = Math.min(crewPlan[i], needSum - pool);
       crewPlan[i] -= take; needSum -= take;
-      if (crewPlan[i] <= 1) nozzlePlan[i] = 0;
+      if (i < roadVehicleCount && crewPlan[i] <= 1) roadNozzles[i] = 0;
     }
 
     let left = Math.max(0, pool - needSum);
-    for (let i = 0; i < supplyTotal && left > 0; i++) {
-      if (nozzlePlan[i] === 0) { crewPlan[i]++; left--; }
+    for (let i = 0; i < roadVehicleCount && left > 0; i++) {
+      if (roadNozzles[i] === 0) { crewPlan[i]++; left--; }
     }
     let spreadCursor = 0;
-    while (left > 0 && supplyTotal > 0) {
-      crewPlan[spreadCursor % supplyTotal]++; left--; spreadCursor++;
+    while (left > 0 && roadVehicleCount > 0) {
+      crewPlan[spreadCursor % roadVehicleCount]++; left--; spreadCursor++;
     }
 
     
@@ -347,7 +360,7 @@ let planCursor = 0;
       for (let i = 0; i < count; i++) {
         const p = fixedPersonnel !== undefined ? fixedPersonnel : (crewPlan[planCursor] ?? 0);
 
-        const planned = nozzlePlan[planCursor] ?? 0;
+        const planned = roadNozzles[planCursor] ?? 0;
         planCursor++;
         const n = Math.min(planned, computeCrewComposition(type, p).nozzles);
         let finalX = startX;
@@ -896,6 +909,11 @@ let planCursor = 0;
             🔮 <span className="text-purple-300">Прогноз</span> — предсказание модели (время).
             ⭐ <span className="text-emerald-300">Рекомендация</span> — совет по силам (стволы, техника).
           </p>
+          {nozzleOverflow > 0 && (
+            <div className="text-[10px] text-amber-300/80 mt-1">
+              ⚠️ Стволов пожарного поезда больше заданных: {nozzleOverflow}
+            </div>
+          )}
         </div>
 
         {/* Ошибки */}

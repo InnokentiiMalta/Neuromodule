@@ -8,6 +8,9 @@ import PredictionPanel, { DEFAULT_INITIAL_PARAMS } from './components/Prediction
 import RetrainPanel from './components/RetrainPanel';
 import MapCompass from './components/MapCompass';
 import MapScaleBar from './components/MapScaleBar';
+import PlacementShuffleButton from './components/PlacementShuffleButton';
+import { recommendedPlacement, alternativePlacement, circleToPolygon, DEFAULT_CONSTRAINTS } from './utils/placement';
+import type { PlacementContext, PlacementUnit, Placed, Footprint } from './utils/placement';
 import { APP_VERSION } from './version';
 import { Link } from 'react-router-dom';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
@@ -538,6 +541,8 @@ export default function App() {
   const [selectedFireTrainId, setSelectedFireTrainId] = useState<string | null>(null);
   const [fireTrainPTW, setFireTrainPTW] = useLocalStorageState<Record<string, boolean>>('map_fireTrainPTW', {});
   const [predInitialParams, setPredInitialParams] = useLocalStorageState<any>('prediction_initialParams', DEFAULT_INITIAL_PARAMS);
+  const [predCurrentActuals] = useLocalStorageState<{ stvols: number }>('prediction_currentActuals', { stvols: 0 });
+  const totalStvols = predCurrentActuals?.stvols ?? 0;
   const [predAdditionalParams, setPredAdditionalParams] = useLocalStorageState<any>('prediction_additionalParams', DEFAULT_ADDITIONAL_PARAMS);
   const [predCurrentStage, setPredCurrentStage] = useLocalStorageState<number>('prediction_currentStage', 0);
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
@@ -563,6 +568,10 @@ export default function App() {
   const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
   const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit_v2', METERS_PER_UNIT);
   const [mapPxWidth, setMapPxWidth] = useState(0);
+  const [placementVariant, setPlacementVariant] = useState(0);
+  const [placementDelta, setPlacementDelta] = useState(0);
+  const [placementUnplaced, setPlacementUnplaced] = useState<string[]>([]);
+  const baseCostRef = useRef<number>(0);
   const [panOffset, setPanOffset] = useLocalStorageState<{ x: number; y: number }>('map_panOffset', { x: 0, y: 0 });
   const [panStart, setPanStart] = useState<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const [rulerPoints, setRulerPoints] = useState<Array<{ x: number; y: number }>>([]);
@@ -1163,7 +1172,9 @@ export default function App() {
             customPumpPositions[unit.id],
             unitSideInfo[unit.id],
             undefined,
-            fireSpread
+            fireSpread,
+            0,
+            totalStvols
           );
 
           routing.nozzles.forEach((nozzle, idx) => {
@@ -1224,10 +1235,122 @@ export default function App() {
     setPanOffset({ x: newPanX, y: newPanY });
   }, [scale, panOffset]);
 
+  const kindOf = (t: string): PlacementUnit['kind'] => {
+    if (t === 'train') return 'train';
+    if (t === 'ac' || t === 'asa' || t === 'aso') return t;
+    return 'other';
+  };
+
+  // Явный маркер привязки к водоисточнику: у ManualUnit это поле ptvDeployed.
+  // У FireUnit из calculateDeployment такого поля нет — role несет текстовое описание
+  // ('Позиция N', 'Аварийно-спасательный', 'Связь и освещение'), а не флаг привязки.
+  // Поэтому для deployment-units используем геометрическую проверку близости к источнику.
+  const isSourceBound = (u: { x: number; y: number; role?: string }): boolean => {
+    return waterSources.some((w) => Math.hypot(u.x - w.x, u.y - w.y) < 25);
+  };
+
+  const buildPlacementContext = (): PlacementContext => {
+    const R = fireSource?.intensity === 'high' ? 35 : fireSource?.intensity === 'medium' ? 25 : 18;
+    const contour = fireSource ? circleToPolygon({ x: fireSource.x, y: fireSource.y }, R) : [];
+    const obsList: Array<{ x: number; y: number }[]> = (obstacles || []).map((o) => [
+      { x: o.x, y: o.y },
+      { x: o.x + o.width, y: o.y },
+      { x: o.x + o.width, y: o.y + o.height },
+      { x: o.x, y: o.y + o.height },
+    ]);
+    return {
+      contour,
+      obstacles: obsList,
+      railAxisY: TRACK_Y,
+      bounds: { w: 1000, h: 600 },
+    };
+  };
+
+  const buildPlacementUnits = (dep: Deployment): PlacementUnit[] => {
+    const units: PlacementUnit[] = [];
+    const footprintByKind: Record<string, Footprint> = {
+      ac: { w: 16, h: 5 },
+      asa: { w: 16, h: 5 },
+      aso: { w: 16, h: 5 },
+      train: { w: 160, h: 7 },
+      other: { w: 16, h: 5 },
+    };
+    for (const u of dep.units) {
+      units.push({
+        id: u.id,
+        kind: kindOf(u.type),
+        footprint: footprintByKind[u.type] || footprintByKind.other,
+        fixed: isSourceBound(u),
+        position: { x: u.x, y: u.y },
+        heading: u.angle,
+      });
+    }
+    for (const u of manualUnits) {
+      units.push({
+        id: u.id,
+        kind: kindOf(u.type),
+        footprint: footprintByKind[u.type] || footprintByKind.other,
+        fixed: u.ptvDeployed,
+        position: { x: u.x, y: u.y },
+        heading: u.angle,
+      });
+    }
+    for (const t of fireTrains) {
+      units.push({
+        id: t.id,
+        kind: 'train',
+        footprint: footprintByKind.train,
+        fixed: true,
+        position: { x: t.wagons[0]?.x ?? 0, y: t.wagons[0]?.y ?? 0 },
+        heading: 0,
+      });
+    }
+    const byId = new Map<string, PlacementUnit>();
+    for (const u of units) {
+      const prev = byId.get(u.id);
+      if (!prev) { byId.set(u.id, u); continue; }
+      byId.set(u.id, { ...prev, ...u, fixed: prev.fixed || u.fixed });
+    }
+    return Array.from(byId.values());
+  };
+
+  const applyPlacement = (placed: Placed[], dep: Deployment): void => {
+    const nextUnits = dep.units.map((u) => {
+      const p = placed.find((pl) => pl.id === u.id);
+      return p ? { ...u, x: p.position.x, y: p.position.y, angle: p.heading } : u;
+    });
+    setDeployment({ ...dep, units: nextUnits });
+    setManualUnits((prev) =>
+      prev.map((u) => {
+        const p = placed.find((pl) => pl.id === u.id);
+        return p ? { ...u, x: p.position.x, y: p.position.y, angle: p.heading } : u;
+      })
+    );
+  };
+
+  const runPlacement = (variant: number, base?: Deployment | null) => {
+    if (!fireSource) return;
+    const dep = base ?? deployment;
+    if (!dep) return;
+    const ctx = buildPlacementContext();
+    const units = buildPlacementUnits(dep);
+    const res = variant === 0
+      ? recommendedPlacement(units, ctx, { ...DEFAULT_CONSTRAINTS, metersPerUnit: METERS_PER_UNIT })
+      : alternativePlacement(units, ctx, variant, { ...DEFAULT_CONSTRAINTS, metersPerUnit: METERS_PER_UNIT });
+    if (variant === 0) baseCostRef.current = res.cost;
+    const baseCost = baseCostRef.current || res.cost || 1;
+    setPlacementDelta(Math.max(0, Math.round(((res.cost - baseCost) / baseCost) * 100)));
+    setPlacementVariant(variant);
+    setPlacementUnplaced(res.unplaced);
+    applyPlacement(res.placed, dep);
+  };
+
   const handleDeploy = useCallback(() => {
     const result = calculateDeployment(wagons, fireSource, obstacles, resources, waterSources, manualUnits);
     setDeployment(result);
-  }, [wagons, fireSource, obstacles, resources, waterSources]);
+    baseCostRef.current = 0;
+    runPlacement(0, result);
+  }, [wagons, fireSource, obstacles, resources, waterSources, manualUnits, fireTrains]);
 
   const handleApplyRecommendations = useCallback(
     (rec: { ac: number; al: number; asr: number; personnel: number; stvols: number }) => {
@@ -1682,6 +1805,19 @@ export default function App() {
               )}
             </div>
             <button onClick={handleDeploy} disabled={!fireSource} className="px-4 py-1.5 bg-gradient-to-r from-red-600 to-red-700 disabled:from-gray-600 disabled:to-gray-700 rounded-lg font-semibold text-xs">🚀 Расставить</button>
+            <PlacementShuffleButton
+              onClick={() => runPlacement(placementVariant + 1)}
+              disabled={!fireSource || !deployment}
+              active={placementVariant > 0}
+            />
+            {placementVariant === 0 ? (
+              <span className="text-[9px] text-emerald-300/70">рекомендованная</span>
+            ) : (
+              <span className="text-[9px] text-amber-300/80">вариант {placementVariant} · +{placementDelta}%</span>
+            )}
+            {placementUnplaced.length > 0 && (
+              <span className="text-[9px] text-red-300">не размещено: {placementUnplaced.length}</span>
+            )}
             <button onClick={() => setShowHelp(true)} className="px-2 py-1.5 bg-gray-700 rounded-lg text-xs">❓</button>
             <button onClick={handleReset} className="px-3 py-1.5 bg-orange-600 hover:bg-orange-500 rounded-lg text-xs font-semibold">🗑 Очистить расстановку</button>
             <button
@@ -1701,6 +1837,10 @@ export default function App() {
                 setFireTrainPTW({});
                 setScale(1);
                 setNorthAngle(0);
+                setPlacementVariant(0);
+                setPlacementDelta(0);
+                setPlacementUnplaced([]);
+                baseCostRef.current = 0;
                 setToolMode('none');
                 ['prediction_initialParams', 'prediction_additionalParams', 'prediction_currentStage',
                  'prediction_stageResults', 'prediction_workDate', 'prediction_workTime',
@@ -2635,7 +2775,9 @@ export default function App() {
                   customPumpPositions[unit.id],
                   unitSideInfo[unit.id],
                   (unit as any).nozzles ?? unit.hoses,
-                  fireSpread
+                  fireSpread,
+                  0,
+                  totalStvols
                 );
 
                 const connectionPoints: Array<{ x: number; y: number }> = [];
@@ -3160,7 +3302,9 @@ export default function App() {
                       customPumpPositions[unit.id],
                       unitSideInfo[unit.id],
                       undefined,
-                      fireSpread
+                      fireSpread,
+                      0,
+                      totalStvols
                     );
                     if (routing.nozzles[nozzleIndex]) {
                       return (
@@ -3191,7 +3335,9 @@ export default function App() {
                       customPumpPositions[unit.id],
                       unitSideInfo[unit.id],
                       undefined,
-                      fireSpread
+                      fireSpread,
+                      0,
+                      totalStvols
                     );
                     return (
                       <rect
