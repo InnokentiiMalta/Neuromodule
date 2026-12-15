@@ -1266,44 +1266,20 @@ export default function App() {
     };
   };
 
-  const buildPlacementUnits = (dep: Deployment): PlacementUnit[] => {
+  const buildPlacementUnits = (depUnits: Deployment['units']): PlacementUnit[] => {
     const units: PlacementUnit[] = [];
     const footprintByKind: Record<string, Footprint> = {
-      ac: { w: 16, h: 5 },
-      asa: { w: 16, h: 5 },
-      aso: { w: 16, h: 5 },
-      train: { w: 160, h: 7 },
-      other: { w: 16, h: 5 },
+      ac: { w: 16, h: 5 }, asa: { w: 16, h: 5 }, aso: { w: 16, h: 5 },
+      train: { w: 160, h: 7 }, other: { w: 16, h: 5 },
     };
-    for (const u of dep.units) {
-      units.push({
-        id: u.id,
-        kind: kindOf(u.type),
-        footprint: footprintByKind[u.type] || footprintByKind.other,
-        fixed: isSourceBound(u),
-        position: { x: u.x, y: u.y },
-        heading: u.angle,
-      });
+    for (const u of depUnits) {
+      units.push({ id: u.id, kind: kindOf(u.type), footprint: footprintByKind[u.type] || footprintByKind.other, fixed: isSourceBound(u), position: { x: u.x, y: u.y }, heading: u.angle });
     }
     for (const u of manualUnits) {
-      units.push({
-        id: u.id,
-        kind: kindOf(u.type),
-        footprint: footprintByKind[u.type] || footprintByKind.other,
-        fixed: u.ptvDeployed,
-        position: { x: u.x, y: u.y },
-        heading: u.angle,
-      });
+      units.push({ id: u.id, kind: kindOf(u.type), footprint: footprintByKind[u.type] || footprintByKind.other, fixed: u.ptvDeployed, position: { x: u.x, y: u.y }, heading: u.angle });
     }
     for (const t of fireTrains) {
-      units.push({
-        id: t.id,
-        kind: 'train',
-        footprint: footprintByKind.train,
-        fixed: true,
-        position: { x: t.wagons[0]?.x ?? 0, y: t.wagons[0]?.y ?? 0 },
-        heading: 0,
-      });
+      units.push({ id: t.id, kind: 'train', footprint: footprintByKind.train, fixed: true, position: { x: t.wagons[0]?.x ?? 0, y: t.wagons[0]?.y ?? 0 }, heading: 0 });
     }
     const byId = new Map<string, PlacementUnit>();
     for (const u of units) {
@@ -1314,43 +1290,44 @@ export default function App() {
     return Array.from(byId.values());
   };
 
-  const applyPlacement = (placed: Placed[], dep: Deployment): void => {
-    const nextUnits = dep.units.map((u) => {
-      const p = placed.find((pl) => pl.id === u.id);
+  const PLACEMENT_CONS = { ...DEFAULT_CONSTRAINTS, metersPerUnit: METERS_PER_UNIT };
+
+  const moveUnits = (placed: Placed[], src: Deployment['units']): Deployment['units'] =>
+    src.map(u => {
+      const p = placed.find(pl => pl.id === u.id);
       return p ? { ...u, x: p.position.x, y: p.position.y, angle: p.heading } : u;
     });
-    setDeployment({ ...dep, units: nextUnits });
-    setManualUnits((prev) =>
-      prev.map((u) => {
-        const p = placed.find((pl) => pl.id === u.id);
-        return p ? { ...u, x: p.position.x, y: p.position.y, angle: p.heading } : u;
-      })
-    );
-  };
 
-  const runPlacement = (variant: number, base?: Deployment | null) => {
+  const moveManual = (placed: Placed[]) =>
+    setManualUnits(prev => prev.map(u => {
+      const p = placed.find(pl => pl.id === u.id);
+      return p ? { ...u, x: p.position.x, y: p.position.y, angle: p.heading } : u;
+    }));
+
+  const runShuffle = (next: number) => {
     if (!fireSource) return;
-    const dep = base ?? deployment;
-    if (!dep) return;
+    const depUnits = deployment?.units ?? [];
+    if (depUnits.length + manualUnits.length === 0) return;
+    const units = buildPlacementUnits(depUnits);
+    if (!units.some(u => !u.fixed)) return;
     const ctx = buildPlacementContext();
-    const units = buildPlacementUnits(dep);
-    const res = variant === 0
-      ? recommendedPlacement(units, ctx, { ...DEFAULT_CONSTRAINTS, metersPerUnit: METERS_PER_UNIT })
-      : alternativePlacement(units, ctx, variant, { ...DEFAULT_CONSTRAINTS, metersPerUnit: METERS_PER_UNIT });
-    if (variant === 0) baseCostRef.current = res.cost;
-    const baseCost = baseCostRef.current || res.cost || 1;
-    setPlacementDelta(Math.max(0, Math.round(((res.cost - baseCost) / baseCost) * 100)));
-    setPlacementVariant(variant);
+    const establishing = baseCostRef.current === 0;
+    const res = establishing
+      ? recommendedPlacement(units, ctx, PLACEMENT_CONS)
+      : alternativePlacement(units, ctx, next, PLACEMENT_CONS);
+    if (establishing) {
+      baseCostRef.current = res.cost;
+      setPlacementVariant(0);
+      setPlacementDelta(0);
+    } else {
+      const base = baseCostRef.current || res.cost || 1;
+      setPlacementDelta(Math.max(0, Math.round(((res.cost - base) / base) * 100)));
+      setPlacementVariant(next);
+    }
     setPlacementUnplaced(res.unplaced);
-    applyPlacement(res.placed, dep);
+    if (deployment) setDeployment({ ...deployment, units: moveUnits(res.placed, deployment.units) });
+    moveManual(res.placed);
   };
-
-  const handleDeploy = useCallback(() => {
-    const result = calculateDeployment(wagons, fireSource, obstacles, resources, waterSources, manualUnits);
-    setDeployment(result);
-    baseCostRef.current = 0;
-    runPlacement(0, result);
-  }, [wagons, fireSource, obstacles, resources, waterSources, manualUnits, fireTrains]);
 
   const handleApplyRecommendations = useCallback(
     (rec: { ac: number; al: number; asr: number; personnel: number; stvols: number }) => {
@@ -1804,10 +1781,10 @@ export default function App() {
                 </div>
               )}
             </div>
-            <button onClick={handleDeploy} disabled={!fireSource} className="px-4 py-1.5 bg-gradient-to-r from-red-600 to-red-700 disabled:from-gray-600 disabled:to-gray-700 rounded-lg font-semibold text-xs">🚀 Расставить</button>
+
             <PlacementShuffleButton
-              onClick={() => runPlacement(placementVariant + 1)}
-              disabled={!fireSource || !deployment}
+              onClick={() => runShuffle(placementVariant + 1)}
+              disabled={!fireSource || ((deployment?.units?.length ?? 0) + manualUnits.length) === 0}
               active={placementVariant > 0}
             />
             {placementVariant === 0 ? (
