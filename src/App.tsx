@@ -278,7 +278,8 @@ function routeHoseAlongCorridor(
   overrideNozzles?: number,
   fireSpread?: { left: number; right: number; y: number; height: number } | null,
   nozzleIndexOffset: number = 0,
-  totalNozzlesAcrossAllUnits: number = 0
+  totalNozzlesAcrossAllUnits: number = 0,
+  mainLaid: boolean = true
 ): { path: Array<{ x: number; y: number }>; branchPoint: { x: number; y: number }; nozzles: Array<{ x: number; y: number }>; branchConnections: Array<{ x: number; y: number }>; branchPaths: Array<Array<{ x: number; y: number }>> } {
   const unitCenterX = unitX + unitWidth / 2;
   const unitCenterY = unitY + unitHeight / 2;
@@ -286,6 +287,10 @@ function routeHoseAlongCorridor(
   // Если стволов нет, не рисуем рукава и разветвления
   const finalNozzlesCount = overrideNozzles ?? sideInfo?.nozzlesCount ?? 2;
   console.log('ROUTE HOSE', 'override:', overrideNozzles, 'sideInfo:', sideInfo?.nozzlesCount, 'nozzlesCount:', finalNozzlesCount, 'customNozzles:', customNozzles?.length);
+
+  if (!mainLaid) {
+    return { path: [], branchPoint: { x: unitX, y: unitY }, nozzles: [], branchConnections: [], branchPaths: [] };
+  }
 
   const pumpPos = customPumpPos || (unitAngle !== undefined ? getPumpPosition(unitX, unitY, unitWidth, unitHeight, unitAngle) : { x: unitCenterX, y: unitCenterY });
 
@@ -518,12 +523,15 @@ export default function App() {
   const [deployment, setDeployment] = useLocalStorageState<Deployment | null>('map_deployment', null);
   const [manualUnits, setManualUnits] = useLocalStorageState<ManualUnit[]>('map_manualUnits', []);
   const hasRolePlacement = manualUnits.some(u => u.role === 'Рекомендовано ML' || u.role === 'Фактические силы');
+  const [mainLaidMap, setMainLaidMap] = useLocalStorageState<Record<string, boolean>>('map_mainLaid', {});
+  const isMainLaid = (id: string) => mainLaidMap[id] !== false;
+  const setMainLaid = (id: string, v: boolean) => setMainLaidMap(prev => ({ ...prev, [id]: v }));
   const unitsToRender = useMemo(() => {
-    const manualReady = manualUnits.filter(u => u.ptvDeployed && ((u as any).nozzles || 0) > 0);
+    const manualReady = manualUnits.filter(u => u.ptvDeployed && (((u as any).nozzles || 0) > 0 || isMainLaid(u.id)));
     const deployReady = (deployment?.units || [])
       .filter(u => u.hoses > 0)
-      .map(u => ({ ...u, nozzles: u.nozzles ?? distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train' | 'aux', u.personnel).nozzles }))
-      .filter(u => u.nozzles > 0);
+      .map(u => ({ ...u, nozzles: u.nozzles ?? distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train' | 'aux', u.personnel, undefined, isMainLaid(u.id)).nozzles }))
+      .filter(u => u.nozzles > 0 || isMainLaid(u.id));
     const baseUnits = hasRolePlacement ? manualReady : [...deployReady, ...manualReady];
     const total = baseUnits.reduce((sum, u) => sum + ((u as any).nozzles || 0), 0);
     let offset = 0;
@@ -532,7 +540,7 @@ export default function App() {
       offset += ((unit as any).nozzles || 0);
       return { unit, offset: currentOffset, total };
     });
-  }, [manualUnits, deployment]);
+  }, [manualUnits, deployment, mainLaidMap]);
   const hasManualPlacement = manualUnits.length > 0;
   const [placingUnit, setPlacingUnit] = useState<FireUnit['type'] | null>(null);
   const [rightPanelTab, setRightPanelTab] = useState<'map' | 'training'>('map');
@@ -635,7 +643,7 @@ export default function App() {
       id: u.id,
       type: u.type,
       personnel: u.personnel,
-      nozzlesCount: distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles).nozzles,
+      nozzlesCount: distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles, isMainLaid(u.id)).nozzles,
       centerY: u.y + 10,
     })).filter(u => u.nozzlesCount > 0);
 
@@ -659,7 +667,7 @@ export default function App() {
     });
 
     return info;
-  }, [deployment, manualUnits, hasManualPlacement]);
+  }, [deployment, manualUnits, hasManualPlacement, mainLaidMap]);
 
   const freePersonsPositions = useMemo(() => {
     if (!fireSource) return [];
@@ -670,7 +678,7 @@ export default function App() {
       const hasPTV = !isManual || (u as any).ptvDeployed;
       const freeN = !hasPTV
         ? Math.max(0, u.personnel - 1)
-        : distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train' | 'aux', u.personnel, (u as ManualUnit).nozzles).free;
+        : distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train' | 'aux', u.personnel, (u as ManualUnit).nozzles, isMainLaid(u.id)).free;
       const kind: 'fire' | 'aux' = u.type === 'aux' ? 'aux' : 'fire';
       for (let i = 0; i < freeN; i++) slots.push({ kind, unitId: u.id, freeIdx: i });
     }
@@ -688,7 +696,7 @@ export default function App() {
         : scatterFreePerson(`${s.unitId}-free-${s.freeIdx}`, fireSource.x, fireSource.y, zone);
       return { x: p.x, y: p.y, kind: s.kind, unitId: s.unitId, freeIdx: s.freeIdx };
     });
-  }, [fireSource, fireSpread, deployment, manualUnits, obstacles, wagons, fireTrains, fireTrainPTW, customPositions]);
+  }, [fireSource, fireSpread, deployment, manualUnits, obstacles, wagons, fireTrains, fireTrainPTW, customPositions, mainLaidMap]);
 
   const getSVGCoords = useCallback((e: React.MouseEvent) => {
     const svg = svgRef.current;
@@ -1175,7 +1183,8 @@ export default function App() {
             undefined,
             fireSpread,
             0,
-            totalStvols
+            totalStvols,
+            isMainLaid(unit.id)
           );
 
           routing.nozzles.forEach((nozzle, idx) => {
@@ -1631,7 +1640,7 @@ export default function App() {
         e.preventDefault();
         const { unitId, idx } = selectedNozzle;
         const decNozzle = (u: any) => {
-          const cur = u.nozzles ?? distributePersonnel(u.type, u.personnel).nozzles;
+          const cur = u.nozzles ?? distributePersonnel(u.type, u.personnel, undefined, isMainLaid(u.id)).nozzles;
           const n = Math.max(0, cur - 1);
           return { ...u, nozzles: n, hoses: n, personnel: Math.max(1, (u.personnel || 1) - 1), ptvDeployed: n > 0 };
         };
@@ -2113,12 +2122,34 @@ export default function App() {
                     const cur = unit.nozzles ?? maxN;
                     return (
                       <div>
+                        <label className="flex items-center gap-1 text-[9px] text-gray-300 mb-1">
+                          <input
+                            type="checkbox"
+                            checked={isMainLaid(unit.id)}
+                            onChange={e => {
+                              setMainLaid(unit.id, e.target.checked);
+                              if (!e.target.checked) {
+                                const v = 0;
+                                const inManual = manualUnits.some(u => u.id === selectedUnitId);
+                                if (inManual) {
+                                  setManualUnits(prev => prev.map(u => u.id === selectedUnitId ? { ...u, nozzles: v } : u));
+                                }
+                                if (deployment && deployment.units.some(u => u.id === selectedUnitId)) {
+                                  setDeployment({ ...deployment, units: deployment.units.map(u => u.id === selectedUnitId ? { ...u, nozzles: v } : u) });
+                                }
+                                setCustomPositions(prev => { const next = { ...prev }; delete next[selectedUnitId!]; return next; });
+                              }
+                            }}
+                          />
+                          Магистральная линия проложена (разветвление РТ-80)
+                        </label>
                         <label className="text-[9px] text-gray-400 block mb-0.5">Рабочих линий от РТ-80 (стволов, макс. {maxN}):</label>
                         <input
                           type="number"
                           min={0}
                           max={maxN}
                           value={cur}
+                          disabled={!isMainLaid(unit.id)}
                           onChange={e => {
                             const v = Math.max(0, Math.min(maxN, Math.floor(Number(e.target.value) || 0)));
                             const inManual = manualUnits.some(u => u.id === selectedUnitId);
@@ -2269,7 +2300,7 @@ export default function App() {
                       const isManual = manualUnits.some(m => m.id === u.id);
                       const hasPTV = !isManual || (u as any).ptvDeployed;
                       console.log('STATS', u.name, 'personnel:', u.personnel, 'nozzles:', (u as ManualUnit).nozzles, 'hoses:', u.hoses, 'hasManualPlacement:', hasManualPlacement);
-                      const d = distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles);
+                      const d = distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles, isMainLaid(u.id));
                       if (hasPTV) {
                         nozzles += d.nozzles;
                         people += d.nozzles + d.atVehicle + d.atBranch + d.free;
@@ -2320,7 +2351,7 @@ export default function App() {
                           freeFromUnits += Math.max(0, u.personnel - 1);
                           continue;
                         }
-                        const d = distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles);
+                        const d = distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles, isMainLaid(u.id));
                         nozzles += d.nozzles;
                         atVehicle += d.atVehicle;
                         atBranch += d.atBranch;
@@ -2756,12 +2787,14 @@ export default function App() {
                   (unit as any).nozzles ?? unit.hoses,
                   fireSpread,
                   0,
-                  totalStvols
+                  totalStvols,
+                  isMainLaid(unit.id)
                 );
 
                 const connectionPoints: Array<{ x: number; y: number }> = [];
                 let totalDist = 0;
-                for (let i = 0; i < routing.path.length - 1; i++) {
+                if (isMainLaid(unit.id) && routing.path.length > 0) {
+                  for (let i = 0; i < routing.path.length - 1; i++) {
                   const p1 = routing.path[i];
                   const p2 = routing.path[i + 1];
                   const segLen = Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
@@ -2783,6 +2816,7 @@ export default function App() {
                     segDist = distInSeg + 1;
                   }
                   totalDist += segLen;
+                  }
                 }
 
                 return (
@@ -2831,15 +2865,17 @@ export default function App() {
                       </g>
                     ))}
 
-                    <g
-                      onMouseDown={e => handleMouseDown(e, 'branch', unit.id, unit.id)}
-                      style={{ cursor: 'move' }}
-                    >
-                      <rect x={routing.branchPoint.x - 8} y={routing.branchPoint.y - 6} width="16" height="12" fill="#1565c0" stroke="#fff" strokeWidth="1" rx="2" />
-                      <text x={routing.branchPoint.x} y={routing.branchPoint.y + 2} textAnchor="middle" fill="#fff" fontSize="5" fontWeight="bold">РТ-80</text>
-                    </g>
+                    {isMainLaid(unit.id) && routing.path.length > 0 && (
+                      <g
+                        onMouseDown={e => handleMouseDown(e, 'branch', unit.id, unit.id)}
+                        style={{ cursor: 'move' }}
+                      >
+                        <rect x={routing.branchPoint.x - 8} y={routing.branchPoint.y - 6} width="16" height="12" fill="#1565c0" stroke="#fff" strokeWidth="1" rx="2" />
+                        <text x={routing.branchPoint.x} y={routing.branchPoint.y + 2} textAnchor="middle" fill="#fff" fontSize="5" fontWeight="bold">РТ-80</text>
+                      </g>
+                    )}
 
-                    {distributePersonnel(unit.type as 'ac' | 'asa' | 'aso' | 'train', unit.personnel, (unit as ManualUnit).nozzles).atBranch > 0 && (
+                    {distributePersonnel(unit.type as 'ac' | 'asa' | 'aso' | 'train', unit.personnel, (unit as ManualUnit).nozzles, isMainLaid(unit.id)).atBranch > 0 && (
                       <>
                         <circle cx={routing.branchPoint.x} cy={routing.branchPoint.y - 12} r="4" fill="#ffeb3b" opacity="0.6" />
                         <text x={routing.branchPoint.x} y={routing.branchPoint.y - 10} textAnchor="middle" fontSize="5">🧑‍🚒</text>
@@ -2897,12 +2933,14 @@ export default function App() {
                   (unit as any).nozzles || 0,
                   fireSpread,
                   nozzleOffset,
-                  nozzleTotal
+                  nozzleTotal,
+                  isMainLaid(unit.id)
                 );
 
                 const connectionPoints: Array<{ x: number; y: number }> = [];
                 let totalDist = 0;
-                for (let i = 0; i < routing.path.length - 1; i++) {
+                if (isMainLaid(unit.id) && routing.path.length > 0) {
+                  for (let i = 0; i < routing.path.length - 1; i++) {
                   const p1 = routing.path[i];
                   const p2 = routing.path[i + 1];
                   const segLen = Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
@@ -2924,39 +2962,44 @@ export default function App() {
                     segDist = distInSeg + 1;
                   }
                   totalDist += segLen;
+                  }
                 }
 
                 return (
                   <g key={`hose-${unit.id}`}>
-                    <g
-                      onMouseDown={e => {
-                        e.stopPropagation();
-                        const { x, y } = getSVGCoords(e);
-                        setDragState({
-                          type: 'pump',
-                          id: `pump-${unit.id}`,
-                          unitId: unit.id,
-                          offsetX: x - routing.path[0].x,
-                          offsetY: y - routing.path[0].y
-                        });
-                      }}
-                      style={{ cursor: 'move' }}
-                    >
-                      <circle cx={routing.path[0].x} cy={routing.path[0].y} r="5" fill="#ff6b00" stroke="#fff" strokeWidth="1.5" opacity="0.9" />
-                      <circle cx={routing.path[0].x} cy={routing.path[0].y} r="2" fill="#fff" />
-                    </g>
+                    {isMainLaid(unit.id) && routing.path.length > 0 && (
+                      <>
+                        <g
+                          onMouseDown={e => {
+                            e.stopPropagation();
+                            const { x, y } = getSVGCoords(e);
+                            setDragState({
+                              type: 'pump',
+                              id: `pump-${unit.id}`,
+                              unitId: unit.id,
+                              offsetX: x - routing.path[0].x,
+                              offsetY: y - routing.path[0].y
+                            });
+                          }}
+                          style={{ cursor: 'move' }}
+                        >
+                          <circle cx={routing.path[0].x} cy={routing.path[0].y} r="5" fill="#ff6b00" stroke="#fff" strokeWidth="1.5" opacity="0.9" />
+                          <circle cx={routing.path[0].x} cy={routing.path[0].y} r="2" fill="#fff" />
+                        </g>
 
-                    {routing.path.slice(0, -1).map((point, idx) => (
-                      <line key={idx} x1={point.x} y1={point.y} x2={routing.path[idx + 1].x} y2={routing.path[idx + 1].y}
-                        stroke="#000" strokeWidth="3.5" strokeLinecap="round" />
-                    ))}
+                        {routing.path.slice(0, -1).map((point, idx) => (
+                          <line key={idx} x1={point.x} y1={point.y} x2={routing.path[idx + 1].x} y2={routing.path[idx + 1].y}
+                            stroke="#000" strokeWidth="3.5" strokeLinecap="round" />
+                        ))}
 
-                    {connectionPoints.map((point, idx) => (
-                      <g key={`conn-${idx}`}>
-                        <circle cx={point.x} cy={point.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
-                        <circle cx={point.x} cy={point.y} r="1.5" fill="#888" />
-                      </g>
-                    ))}
+                        {connectionPoints.map((point, idx) => (
+                          <g key={`conn-${idx}`}>
+                            <circle cx={point.x} cy={point.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
+                            <circle cx={point.x} cy={point.y} r="1.5" fill="#888" />
+                          </g>
+                        ))}
+                      </>
+                    )}
 
                     {routing.branchPaths.slice(0, (unit as any).nozzles ?? 0).map((branchPath, idx) =>
                       branchPath.slice(0, -1).map((p, i) => (
@@ -2980,7 +3023,7 @@ export default function App() {
                       <text x={routing.branchPoint.x} y={routing.branchPoint.y + 2} textAnchor="middle" fill="#fff" fontSize="5" fontWeight="bold">РТ-80</text>
                     </g>
 
-                    {distributePersonnel(unit.type as 'ac' | 'asa' | 'aso' | 'train', unit.personnel, (unit as ManualUnit).nozzles).atBranch > 0 && (
+                    {distributePersonnel(unit.type as 'ac' | 'asa' | 'aso' | 'train', unit.personnel, (unit as ManualUnit).nozzles, isMainLaid(unit.id)).atBranch > 0 && (
                       <>
                         <circle cx={routing.branchPoint.x} cy={routing.branchPoint.y - 12} r="4" fill="#ffeb3b" opacity="0.6" />
                         <text x={routing.branchPoint.x} y={routing.branchPoint.y - 10} textAnchor="middle" fontSize="5">🧑‍🚒</text>
@@ -3283,7 +3326,8 @@ export default function App() {
                       undefined,
                       fireSpread,
                       0,
-                      totalStvols
+                      totalStvols,
+                      isMainLaid(unit.id)
                     );
                     if (routing.nozzles[nozzleIndex]) {
                       return (
@@ -3316,7 +3360,8 @@ export default function App() {
                       undefined,
                       fireSpread,
                       0,
-                      totalStvols
+                      totalStvols,
+                      isMainLaid(unit.id)
                     );
                     return (
                       <rect
@@ -3413,7 +3458,7 @@ export default function App() {
                 console.log('DEBUG RENDER', unit.name, 'type:', unit.type, 'nozzles:', (unit as any).nozzles, 'hoses:', unit.hoses, 'personnel:', unit.personnel);
                 const fs = fireSource!;
                 const customPos = customPositions[unit.id];
-                const d = distributePersonnel(unit.type as any, unit.personnel, ((unit as any).nozzles ?? unit.hoses) || 0);
+                const d = distributePersonnel(unit.type as any, unit.personnel, ((unit as any).nozzles ?? unit.hoses) || 0, isMainLaid(unit.id));
   const routing = routeHoseAlongCorridor(
                   unit.x, unit.y, unitWidth, 20, fs.x, fs.y, wagons, obstacles,
                   customPos?.branchPoint,
@@ -3424,7 +3469,8 @@ export default function App() {
                   d.nozzles,
                   fireSpread,
                   offset,
-                  total
+                  total,
+                  isMainLaid(unit.id)
                 );
                 console.log('ROUTING', unit.name, 'nozzles:', routing.nozzles.length, 'paths:', routing.branchPaths.length, 'connections:', routing.branchConnections.length, routing);
 
