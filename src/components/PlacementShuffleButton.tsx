@@ -12,8 +12,8 @@ export default function PlacementShuffleButton({ onClick, disabled, active }: Pl
       type="button"
       onClick={onClick}
       disabled={disabled}
-      title="Другой случайный вариант расстановки имеющихся сил и средств с учетом требований"
-      aria-label="Другой вариант расстановки"
+      title="Случайный вариант расстановки свободных сил и средств с учетом требований"
+      aria-label="Случайный вариант расстановки свободных сил и средств"
       className={`w-6 h-6 flex items-center justify-center rounded border transition-colors disabled:opacity-30 ${
         active
           ? 'border-amber-500/40 bg-amber-900/20 text-amber-300/80 hover:bg-amber-800/30'

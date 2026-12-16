@@ -286,9 +286,6 @@ function routeHoseAlongCorridor(
   // Если стволов нет, не рисуем рукава и разветвления
   const finalNozzlesCount = overrideNozzles ?? sideInfo?.nozzlesCount ?? 2;
   console.log('ROUTE HOSE', 'override:', overrideNozzles, 'sideInfo:', sideInfo?.nozzlesCount, 'nozzlesCount:', finalNozzlesCount, 'customNozzles:', customNozzles?.length);
-  if (finalNozzlesCount === 0) {
-    return { path: [], branchPoint: { x: unitX, y: unitY }, nozzles: [], branchConnections: [], branchPaths: [] };
-  }
 
   const pumpPos = customPumpPos || (unitAngle !== undefined ? getPumpPosition(unitX, unitY, unitWidth, unitHeight, unitAngle) : { x: unitCenterX, y: unitCenterY });
 
@@ -364,6 +361,10 @@ function routeHoseAlongCorridor(
     }
   }
   const path = findShortestPath(pumpPos.x, pumpPos.y, branchX, branchY, wagons, obstacles);
+
+  if (finalNozzlesCount === 0) {
+    return { path, branchPoint: { x: branchX, y: branchY }, nozzles: [], branchConnections: [], branchPaths: [] };
+  }
 
   const MIN_DISTANCE_FROM_TRACKS = 6;
   const unitAboveTracks = unitCenterY < TRACK_TOP;
@@ -2112,7 +2113,7 @@ export default function App() {
                     const cur = unit.nozzles ?? maxN;
                     return (
                       <div>
-                        <label className="text-[9px] text-gray-400 block mb-0.5">Стволов (макс. {maxN}):</label>
+                        <label className="text-[9px] text-gray-400 block mb-0.5">Рабочих линий от РТ-80 (стволов, макс. {maxN}):</label>
                         <input
                           type="number"
                           min={0}
@@ -2131,6 +2132,7 @@ export default function App() {
                           }}
                           className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600"
                         />
+                        {cur === 0 && <div className="text-[9px] text-gray-500 mt-0.5">Магистраль до РТ-80, без рабочих линий и стволов.</div>}
                       </div>
                     );
                   })()}
