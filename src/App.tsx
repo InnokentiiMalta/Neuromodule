@@ -527,11 +527,12 @@ export default function App() {
   const isMainLaid = (id: string) => mainLaidMap[id] !== false;
   const setMainLaid = (id: string, v: boolean) => setMainLaidMap(prev => ({ ...prev, [id]: v }));
   const unitsToRender = useMemo(() => {
-    const manualReady = manualUnits.filter(u => u.ptvDeployed && (((u as any).nozzles || 0) > 0 || isMainLaid(u.id)));
+    const laysHose = (u: { type: string }) => u.type !== 'aso' && u.type !== 'aux';
+    const manualReady = manualUnits.filter(u => laysHose(u) && isMainLaid(u.id));
     const deployReady = (deployment?.units || [])
-      .filter(u => u.hoses > 0)
+      .filter(laysHose)
       .map(u => ({ ...u, nozzles: u.nozzles ?? distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train' | 'aux', u.personnel, undefined, isMainLaid(u.id)).nozzles }))
-      .filter(u => u.nozzles > 0 || isMainLaid(u.id));
+      .filter(u => isMainLaid(u.id));
     const baseUnits = hasRolePlacement ? manualReady : [...deployReady, ...manualReady];
     const total = baseUnits.reduce((sum, u) => sum + ((u as any).nozzles || 0), 0);
     let offset = 0;
