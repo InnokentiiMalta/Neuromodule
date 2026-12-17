@@ -574,6 +574,7 @@ export default function App() {
   const [selectedElements, setSelectedElements] = useState<SelectedElement[]>([]);
   const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
   const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [scale, setScale] = useLocalStorageState<number>('map_scale', 1);
   const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
   const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit_v2', METERS_PER_UNIT);
@@ -698,6 +699,68 @@ export default function App() {
       return { x: p.x, y: p.y, kind: s.kind, unitId: s.unitId, freeIdx: s.freeIdx };
     });
   }, [fireSource, fireSpread, deployment, manualUnits, obstacles, wagons, fireTrains, fireTrainPTW, customPositions, mainLaidMap]);
+
+  const selectionEntities = useMemo(() => {
+    const list: { key: string; kind: string; id: string; x: number; y: number; label: string; ownerId?: string }[] = [];
+    const push = (kind: string, id: string, x: number, y: number, label: string, ownerId?: string) =>
+      list.push({ key: `${kind}:${id}`, kind, id, x, y, label, ownerId });
+    for (const u of [...(deployment?.units || []), ...manualUnits]) push('unit', u.id, u.x, u.y, u.name);
+    for (const w of waterSources) push('water', w.id, w.x, w.y, 'Водоисточник');
+    for (const o of obstacles) push('obstacle', o.id, o.x + o.width / 2, o.y + o.height / 2, 'Препятствие');
+    for (const t of fireTrains) push('train', t.id, t.wagons[0]?.x ?? 0, t.wagons[0]?.y ?? 0, 'Пожарный поезд');
+    for (const p of freePersonsPositions) push('person', `${p.unitId}-free-${p.freeIdx}`, p.x, p.y, 'Свободный', p.unitId);
+    if (fireSource) for (const { unit, offset, total } of unitsToRender) {
+      const unitWidth = unit.type === 'asa' ? 55 : 44;
+      const d = distributePersonnel(unit.type as any, unit.personnel, ((unit as any).nozzles ?? unit.hoses) || 0, isMainLaid(unit.id));
+      const cp = customPositions[unit.id];
+      const routing = routeHoseAlongCorridor(unit.x, unit.y, unitWidth, 20, fireSource.x, fireSource.y, wagons, obstacles,
+        cp?.branchPoint, cp?.nozzles, unit.angle, customPumpPositions[unit.id], unitSideInfo[unit.id],
+        d.nozzles, fireSpread, offset, total, isMainLaid(unit.id));
+      if (isMainLaid(unit.id) && routing.path.length > 0) {
+        push('branch', unit.id, routing.branchPoint.x, routing.branchPoint.y, 'РТ-80', unit.id);
+        push('person', `${unit.id}-branch`, routing.branchPoint.x, routing.branchPoint.y - 12, 'Разветвленщик', unit.id);
+      }
+      routing.nozzles.forEach((n, i) => {
+        push('nozzle', `${unit.id}-n${i}`, n.x, n.y, 'Ствол', unit.id);
+        push('person', `${unit.id}-op${i}`, n.x, n.y - 6, 'Ствольщик', unit.id);
+      });
+    }
+    return list;
+  }, [deployment, manualUnits, waterSources, obstacles, fireTrains, freePersonsPositions, fireSource, unitsToRender, wagons, customPositions, customPumpPositions, unitSideInfo, fireSpread, mainLaidMap]);
+
+  const deleteSelected = () => {
+    const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
+    if (sel.length === 0) return;
+    if (!window.confirm(`Удалить выделенное: ${sel.length} объектов?`)) return;
+    const unitIds = new Set(sel.filter(e => e.kind === 'unit').map(e => e.id));
+    const waterIds = new Set(sel.filter(e => e.kind === 'water').map(e => e.id));
+    const obstacleIds = new Set(sel.filter(e => e.kind === 'obstacle').map(e => e.id));
+    const trainIds = new Set(sel.filter(e => e.kind === 'train').map(e => e.id));
+    const branchOwners = new Set(sel.filter(e => e.kind === 'branch').map(e => e.ownerId!));
+    const nozzleCut = new Map<string, number>();
+    for (const e of sel.filter(e => e.kind === 'nozzle' && e.ownerId)) nozzleCut.set(e.ownerId!, (nozzleCut.get(e.ownerId!) || 0) + 1);
+    const personCut = new Map<string, number>();
+    for (const e of sel.filter(e => e.kind === 'person' && e.ownerId)) personCut.set(e.ownerId!, (personCut.get(e.ownerId!) || 0) + 1);
+    setManualUnits(prev => prev.filter(u => !unitIds.has(u.id)).map(u => {
+      let p = u.personnel; const cut = personCut.get(u.id) || 0;
+      if (cut) p = Math.max(1, p - cut);
+      const cutN = nozzleCut.get(u.id) || 0;
+      const nz = branchOwners.has(u.id) ? 0 : Math.max(0, Math.min((u as any).nozzles ?? 0, p - 1) - cutN);
+      return { ...u, personnel: p, nozzles: nz, hoses: nz };
+    }));
+    setDeployment(prev => prev ? { ...prev, units: prev.units.filter(u => !unitIds.has(u.id)).map(u => {
+      let p = u.personnel; const cut = personCut.get(u.id) || 0;
+      if (cut) p = Math.max(1, p - cut);
+      const cutN = nozzleCut.get(u.id) || 0;
+      const nz = branchOwners.has(u.id) ? 0 : Math.max(0, Math.min(u.nozzles ?? 0, p - 1) - cutN);
+      return { ...u, personnel: p, nozzles: nz, hoses: nz };
+    }) } : prev);
+    setWaterSources(prev => prev.filter(w => !waterIds.has(w.id)));
+    setObstacles(prev => prev.filter(o => !obstacleIds.has(o.id)));
+    setFireTrains(prev => prev.filter(t => !trainIds.has(t.id)));
+    for (const id of branchOwners) setMainLaid(id, false);
+    setSelectedKeys([]);
+  };
 
   const getSVGCoords = useCallback((e: React.MouseEvent) => {
     const svg = svgRef.current;
@@ -1137,88 +1200,19 @@ export default function App() {
     setDragState(null);
 
     if (isSelecting && selectionBox) {
-      const minX = Math.min(selectionBox.startX, selectionBox.endX);
-      const maxX = Math.max(selectionBox.startX, selectionBox.endX);
-      const minY = Math.min(selectionBox.startY, selectionBox.endY);
-      const maxY = Math.max(selectionBox.startY, selectionBox.endY);
-
-      const newSelected: SelectedElement[] = [];
-
-      const allUnits = [...(deployment?.units || []), ...manualUnits];
-      allUnits.forEach(unit => {
-        const unitWidth = unit.type === 'asa' ? 55 : 44;
-        if (unit.x >= minX && unit.x + unitWidth <= maxX &&
-            unit.y >= minY && unit.y + 20 <= maxY) {
-          newSelected.push({
-            type: 'unit',
-            id: unit.id,
-            startX: unit.x,
-            startY: unit.y
-          });
-        }
-      });
-
-      obstacles.forEach(obs => {
-        if (obs.x >= minX && obs.x + obs.width <= maxX &&
-            obs.y >= minY && obs.y + obs.height <= maxY) {
-          newSelected.push({
-            type: 'obstacle',
-            id: obs.id,
-            startX: obs.x,
-            startY: obs.y
-          });
-        }
-      });
-
-      if (fireSource) {
-        allUnits.filter(u => u.type !== 'aso' && (u.hoses > 0 || (u as any).ptvDeployed)).forEach(unit => {
-          const unitWidth = unit.type === 'asa' ? 55 : 44;
-          const customPos = customPositions[unit.id];
-          const routing = routeHoseAlongCorridor(
-            unit.x, unit.y, unitWidth, 20, fireSource.x, fireSource.y, wagons, obstacles,
-            customPos?.branchPoint,
-            customPos?.nozzles,
-            unit.angle,
-            customPumpPositions[unit.id],
-            unitSideInfo[unit.id],
-            undefined,
-            fireSpread,
-            0,
-            totalStvols,
-            isMainLaid(unit.id)
-          );
-
-          routing.nozzles.forEach((nozzle, idx) => {
-            if (nozzle.x >= minX && nozzle.x <= maxX &&
-                nozzle.y >= minY && nozzle.y <= maxY) {
-              newSelected.push({
-                type: 'firefighter',
-                id: `${unit.id}-${idx}`,
-                unitId: unit.id,
-                startX: nozzle.x,
-                startY: nozzle.y
-              });
-            }
-          });
-
-          if (routing.branchPoint.x >= minX && routing.branchPoint.x <= maxX &&
-              routing.branchPoint.y >= minY && routing.branchPoint.y <= maxY) {
-            newSelected.push({
-              type: 'branch',
-              id: unit.id,
-              unitId: unit.id,
-              startX: routing.branchPoint.x,
-              startY: routing.branchPoint.y
-            });
-          }
-        });
-      }
-
-      setSelectedElements(newSelected);
+      const rect = {
+        x: Math.min(selectionBox.startX, selectionBox.endX),
+        y: Math.min(selectionBox.startY, selectionBox.endY),
+        w: Math.abs(selectionBox.endX - selectionBox.startX),
+        h: Math.abs(selectionBox.endY - selectionBox.startY),
+      };
+      setSelectedKeys(selectionEntities.filter(e =>
+        e.x >= rect.x && e.x <= rect.x + rect.w && e.y >= rect.y && e.y <= rect.y + rect.h
+      ).map(e => e.key));
       setIsSelecting(false);
       setSelectionBox(null);
     }
-  }, [isSelecting, selectionBox, deployment, manualUnits, obstacles, fireSource, customPositions, wagons, panStart]);
+  }, [isSelecting, selectionBox, selectionEntities]);
 
   const handleWheel = useCallback((e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
@@ -2436,6 +2430,7 @@ export default function App() {
                     endY: y
                   });
                   setSelectedElements([]);
+                  setSelectedKeys([]);
                 }
               }}
               onMouseMove={handleMouseMove}
@@ -3277,111 +3272,31 @@ export default function App() {
                 />
               )}
 
-              {selectedElements.map((elem, idx) => {
-                if (elem.type === 'unit') {
+              {selectedKeys.map(key => {
+                const e = selectionEntities.find(en => en.key === key);
+                if (!e) return null;
+                if (e.kind === 'unit') {
                   const allUnits = [...(deployment?.units || []), ...manualUnits];
-                  const unit = allUnits.find(u => u.id === elem.id);
+                  const unit = allUnits.find(u => u.id === e.id);
                   if (unit) {
                     const unitWidth = unit.type === 'asa' ? 55 : 44;
                     return (
-                      <rect
-                        key={`sel-${idx}`}
-                        x={unit.x - 3}
-                        y={unit.y - 3}
-                        width={unitWidth + 6}
-                        height={26}
-                        fill="none"
-                        stroke="#3b82f6"
-                        strokeWidth="2"
-                        strokeDasharray="4,2"
-                      />
+                      <rect key={e.key} x={e.x - 3} y={e.y - 3} width={unitWidth + 6} height={26}
+                        fill="none" stroke="#3b82f6" strokeWidth="2" strokeDasharray="4,2" />
                     );
                   }
-                } else if (elem.type === 'obstacle') {
-                  const obs = obstacles.find(o => o.id === elem.id);
+                } else if (e.kind === 'obstacle') {
+                  const obs = obstacles.find(o => o.id === e.id);
                   if (obs) {
                     return (
-                      <rect
-                        key={`sel-${idx}`}
-                        x={obs.x - 3}
-                        y={obs.y - 3}
-                        width={obs.width + 6}
-                        height={obs.height + 6}
-                        fill="none"
-                        stroke="#3b82f6"
-                        strokeWidth="2"
-                        strokeDasharray="4,2"
-                      />
+                      <rect key={e.key} x={e.x - obs.width / 2 - 3} y={e.y - obs.height / 2 - 3} width={obs.width + 6} height={obs.height + 6}
+                        fill="none" stroke="#3b82f6" strokeWidth="2" strokeDasharray="4,2" />
                     );
                   }
-                } else if (elem.type === 'firefighter' && elem.unitId) {
-                  const nozzleIndex = parseInt(elem.id.split('-').pop() || '0');
-                  const allUnits = [...(deployment?.units || []), ...manualUnits];
-                  const unit = allUnits.find(u => u.id === elem.unitId);
-                  if (unit && fireSource && (unit.hoses > 0 || unit.personnel >= 2)) {
-                    const unitWidth = unit.type === 'asa' ? 55 : 44;
-                    const customPos = customPositions[unit.id];
-                    const routing = routeHoseAlongCorridor(
-                      unit.x, unit.y, unitWidth, 20, fireSource.x, fireSource.y, wagons, obstacles,
-                      customPos?.branchPoint,
-                      customPos?.nozzles,
-                      unit.angle,
-                      customPumpPositions[unit.id],
-                      unitSideInfo[unit.id],
-                      undefined,
-                      fireSpread,
-                      0,
-                      totalStvols,
-                      isMainLaid(unit.id)
-                    );
-                    if (routing.nozzles[nozzleIndex]) {
-                      return (
-                        <circle
-                          key={`sel-${idx}`}
-                          cx={routing.nozzles[nozzleIndex].x}
-                          cy={routing.nozzles[nozzleIndex].y}
-                          r="14"
-                          fill="none"
-                          stroke="#3b82f6"
-                          strokeWidth="2"
-                          strokeDasharray="4,2"
-                        />
-                      );
-                    }
-                  }
-                } else if (elem.type === 'branch' && elem.unitId) {
-                  const allUnits = [...(deployment?.units || []), ...manualUnits];
-                  const unit = allUnits.find(u => u.id === elem.unitId);
-                  if (unit && fireSource && (unit.hoses > 0 || unit.personnel >= 2)) {
-                    const unitWidth = unit.type === 'asa' ? 55 : 44;
-                    const customPos = customPositions[unit.id];
-                    const routing = routeHoseAlongCorridor(
-                      unit.x, unit.y, unitWidth, 20, fireSource.x, fireSource.y, wagons, obstacles,
-                      customPos?.branchPoint,
-                      customPos?.nozzles,
-                      unit.angle,
-                      customPumpPositions[unit.id],
-                      unitSideInfo[unit.id],
-                      undefined,
-                      fireSpread,
-                      0,
-                      totalStvols,
-                      isMainLaid(unit.id)
-                    );
-                    return (
-                      <rect
-                        key={`sel-${idx}`}
-                        x={routing.branchPoint.x - 11}
-                        y={routing.branchPoint.y - 9}
-                        width={22}
-                        height={18}
-                        fill="none"
-                        stroke="#3b82f6"
-                        strokeWidth="2"
-                        strokeDasharray="4,2"
-                      />
-                    );
-                  }
+                } else if (e.kind === 'branch' || e.kind === 'nozzle' || e.kind === 'person') {
+                  return (
+                    <circle key={e.key} cx={e.x} cy={e.y} r="10" fill="none" stroke="#3b82f6" strokeWidth="2" strokeDasharray="4,2" />
+                  );
                 }
                 return null;
               })}
@@ -3567,27 +3482,30 @@ export default function App() {
               </div>
             )}
 
-            {selectedElements.length > 0 && (
-              <div className="absolute top-2 right-2 bg-blue-600/90 backdrop-blur-sm rounded px-3 py-2 border border-blue-400 pointer-events-none">
+            {selectedKeys.length > 0 && (
+              <div className="absolute right-3 bottom-3 z-30 bg-blue-600/90 backdrop-blur-sm rounded px-3 py-2 border border-blue-400 max-h-[40vh] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(96,165,250,.6)_rgba(30,58,138,.4)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-blue-900/40 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-blue-400/60 [&::-webkit-scrollbar-thumb:hover]:bg-blue-300/80">
                 <div className="text-xs text-white font-semibold mb-1">
-                  Выделено: {selectedElements.length}
+                  Выделено: {selectedKeys.length}
                 </div>
                 <div className="text-[10px] text-blue-100 space-y-0.5">
-                  {selectedElements.filter(e => e.type === 'unit').length > 0 && (
-                    <div>🚒 Техника: {selectedElements.filter(e => e.type === 'unit').length}</div>
-                  )}
-                  {selectedElements.filter(e => e.type === 'obstacle').length > 0 && (
-                    <div>🧱 Препятствия: {selectedElements.filter(e => e.type === 'obstacle').length}</div>
-                  )}
-                  {selectedElements.filter(e => e.type === 'firefighter').length > 0 && (
-                    <div>🧑‍🚒 Ствольщики: {selectedElements.filter(e => e.type === 'firefighter').length}</div>
-                  )}
-                  {selectedElements.filter(e => e.type === 'branch').length > 0 && (
-                    <div>⚙️ Разветвления: {selectedElements.filter(e => e.type === 'branch').length}</div>
-                  )}
+                  {(() => {
+                    const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
+                    const byKind: Record<string, number> = {};
+                    for (const e of sel) byKind[e.kind] = (byKind[e.kind] || 0) + 1;
+                    const labels: Record<string, string> = { unit: 'Техника', water: 'Водоисточники', obstacle: 'Препятствия', train: 'Поезда', branch: 'РТ-80', nozzle: 'Стволы', person: 'Люди' };
+                    return Object.entries(byKind).map(([kind, count]) => (
+                      <div key={kind}>{labels[kind] || kind}: {count}</div>
+                    ));
+                  })()}
                 </div>
                 <button
-                  onClick={() => setSelectedElements([])}
+                  onClick={deleteSelected}
+                  className="mt-1 text-[10px] text-red-200 hover:text-white underline"
+                >
+                  🗑 Удалить выделенное
+                </button>
+                <button
+                  onClick={() => setSelectedKeys([])}
                   className="mt-1 text-[10px] text-blue-200 hover:text-white underline"
                 >
                   Снять выделение
