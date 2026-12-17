@@ -33,6 +33,6 @@ export function distributePersonnel(
     : 0;
   const atVehicle = c.driver;
   const atBranch = mainLaid && capped >= 4 ? 1 : 0;
-  const free = Math.max(0, capped - nozzles - atVehicle - atBranch);
+  const free = Math.max(0, capped - nozzles - atVehicle - atBranch) + Math.max(0, N - capped);
   return { nozzles, atVehicle, atBranch, free };
 }

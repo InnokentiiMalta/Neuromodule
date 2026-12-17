@@ -2300,9 +2300,11 @@ export default function App() {
                     for (const u of allUnits) {
                       const isManual = manualUnits.some(m => m.id === u.id);
                       const hasPTV = !isManual || (u as any).ptvDeployed;
+                      const laysHose = u.type !== 'aso' && u.type !== 'aux';
+                      const full = hasPTV || (isMainLaid(u.id) && laysHose);
                       console.log('STATS', u.name, 'personnel:', u.personnel, 'nozzles:', (u as ManualUnit).nozzles, 'hoses:', u.hoses, 'hasManualPlacement:', hasManualPlacement);
                       const d = distributePersonnel(u.type as 'ac' | 'asa' | 'aso' | 'train', u.personnel, (u as ManualUnit).nozzles, isMainLaid(u.id));
-                      if (hasPTV) {
+                      if (full) {
                         nozzles += d.nozzles;
                         people += d.nozzles + d.atVehicle + d.atBranch + d.free;
                       } else {
@@ -2347,7 +2349,9 @@ export default function App() {
                       for (const u of allUnits) {
                         const isManual = manualUnits.some(m => m.id === u.id);
                         const hasPTV = !isManual || (u as any).ptvDeployed;
-                        if (!hasPTV) {
+                        const laysHose = u.type !== 'aso' && u.type !== 'aux';
+                        const full = hasPTV || (isMainLaid(u.id) && laysHose);
+                        if (!full) {
                           atVehicle += 1;
                           freeFromUnits += Math.max(0, u.personnel - 1);
                           continue;
