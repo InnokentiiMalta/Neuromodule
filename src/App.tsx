@@ -2163,24 +2163,30 @@ export default function App() {
                           className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600"
                         />
                         {cur === 0 && <div className="text-[9px] text-gray-500 mt-0.5">Магистраль до РТ-80, без рабочих линий и стволов.</div>}
-                        {selectedNozzle && (() => {
-                          const key = `${selectedNozzle.unitId}:${selectedNozzle.idx}`;
-                          const t = nozzleTypeOf(selectedNozzle.unitId, selectedNozzle.idx);
+                        {(() => {
+                          const n = Math.max(0, Math.min(cur, maxN));
+                          if (n === 0) return null;
                           return (
-                            <div className="mt-2">
-                              <label className="text-[9px] text-gray-400 block mb-0.5">Тип ствола:</label>
-                              <select value={t.id} title={nozzleTooltip(t)}
-                                onChange={e => setNozzleTypeMap(prev => ({ ...prev, [key]: e.target.value }))}
-                                className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600">
-                                <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                              </select>
-                              <div className="text-[9px] text-gray-400 mt-1">
-                                Вода: <span className="text-sky-300">{t.water} л/с</span>
-                                {' · '}Пена: <span className="text-emerald-300">{t.foam === null ? '—' : `${t.foam} л/с`}</span>
-                                {' · '}Дальность: <span className="text-amber-300">{t.range} м</span>
-                              </div>
+                            <div className="mt-2 space-y-1">
+                              <div className="text-[9px] text-gray-400">Типы стволов:</div>
+                              {Array.from({ length: n }, (_, i) => {
+                                const t = nozzleTypeOf(unit.id, i);
+                                return (
+                                  <div key={i} className="flex items-center gap-1">
+                                    <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
+                                    <select
+                                      value={t.id}
+                                      title={nozzleTooltip(t)}
+                                      onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${unit.id}:${i}`]: e.target.value }))}
+                                      className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
+                                      <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                      <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                      <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                    </select>
+                                    <span className="text-[9px] text-sky-300 whitespace-nowrap">{t.water} л/с</span>
+                                  </div>
+                                );
+                              })}
                             </div>
                           );
                         })()}
@@ -3432,14 +3438,14 @@ export default function App() {
                     <g
                       key={`firefighter-top-${unit.id}-${idx}`}
                       onMouseDown={e => {
-                    setSelectedUnitId(null);
+                    setSelectedUnitId(unit.id);
                     setSelectedFireTrainId(null);
                     setSelectedFreePerson(null);
                     setSelectedNozzle({ unitId: unit.id, idx });
   dragNozzlesRef.current = routing.nozzles.map(p => ({ x: p.x, y: p.y }));
   handleMouseDown(e, 'firefighter', `${unit.id}-${idx}`, unit.id);
 }}
-                      onClick={() => { setSelectedUnitId(unit.id); setSelectedNozzle({ unitId: unit.id, idx }); }}
+                      onClick={(e) => { e.stopPropagation(); setSelectedUnitId(unit.id); setSelectedNozzle({ unitId: unit.id, idx }); }}
                       style={{ cursor: 'move' }}
                     >
                     <title>{nozzleTooltip(nozzleTypeOf(unit.id, idx))}</title>
