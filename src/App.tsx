@@ -81,7 +81,7 @@ interface ManualUnit extends FireUnit {
 }
 
 interface DragState {
-  type: 'unit' | 'nozzle' | 'obstacle' | 'branch' | 'firefighter' | 'personnel' | 'pump' | 'trainBranchAbove' | 'trainBranchBelow' | 'trainFirefighter' | 'freePerson';
+  type: 'unit' | 'nozzle' | 'obstacle' | 'branch' | 'firefighter' | 'personnel' | 'pump' | 'trainBranch' | 'trainBranchAbove' | 'trainBranchBelow' | 'trainFirefighter' | 'freePerson';
   id: string;
   unitId?: string;
   offsetX: number;
@@ -556,6 +556,11 @@ export default function App() {
   const [fireTrains, setFireTrains] = useLocalStorageState<FireTrain[]>('map_fireTrains', []);
   const [selectedFireTrainId, setSelectedFireTrainId] = useState<string | null>(null);
   const [fireTrainPTW, setFireTrainPTW] = useLocalStorageState<Record<string, boolean>>('map_fireTrainPTW', {});
+  const [trainBranchPos, setTrainBranchPos] = useLocalStorageState<Record<string, { x: number; y: number }>>('map_trainBranchPos', {});
+  const [trainMainLines, setTrainMainLines] = useLocalStorageState<Record<string, number>>('map_trainMainLines', {});
+  const [trainNozzles, setTrainNozzles] = useLocalStorageState<Record<string, number>>('map_trainNozzles', {});
+  const [trainWarn, setTrainWarn] = useState<string | null>(null);
+  const linesOf = (id: string) => Math.max(1, Math.min(4, trainMainLines[id] ?? 2));
   const [predInitialParams, setPredInitialParams] = useLocalStorageState<any>('prediction_initialParams', DEFAULT_INITIAL_PARAMS);
   const [predCurrentActuals] = useLocalStorageState<{ stvols: number }>('prediction_currentActuals', { stvols: 0 });
   const totalStvols = predCurrentActuals?.stvols ?? 0;
@@ -692,7 +697,7 @@ export default function App() {
     }
     const activeTrains = fireTrains.filter(t => fireTrainPTW[t.id]);
     for (const t of activeTrains) {
-      const n = distributePersonnel('train', t.personnel).free;
+      const n = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, linesOf(t.id)).free;
       for (let i = 0; i < n; i++) slots.push({ kind: 'fire', unitId: t.id, freeIdx: i });
     }
     if (slots.length === 0) return [];
@@ -704,13 +709,14 @@ export default function App() {
         : scatterFreePerson(`${s.unitId}-free-${s.freeIdx}`, fireSource.x, fireSource.y, zone);
       return { x: p.x, y: p.y, kind: s.kind, unitId: s.unitId, freeIdx: s.freeIdx };
     });
-  }, [fireSource, fireSpread, deployment, manualUnits, obstacles, wagons, fireTrains, fireTrainPTW, customPositions, mainLaidMap]);
+   }, [fireSource, fireSpread, deployment, manualUnits, obstacles, wagons, fireTrains, fireTrainPTW, customPositions, mainLaidMap, trainNozzles, trainMainLines]);
 
   const selectionEntities = useMemo(() => {
     const list: { key: string; kind: string; id: string; x: number; y: number; label: string; ownerId?: string }[] = [];
     const push = (kind: string, id: string, x: number, y: number, label: string, ownerId?: string) =>
       list.push({ key: `${kind}:${id}`, kind, id, x, y, label, ownerId });
     for (const u of [...(deployment?.units || []), ...manualUnits]) push('unit', u.id, u.x, u.y, u.name);
+    for (const u of [...(deployment?.units || []), ...manualUnits]) push('person', `${u.id}-driver`, u.x + 6, u.y + 6, 'Водитель', u.id);
     for (const w of waterSources) push('water', w.id, w.x, w.y, 'Водоисточник');
     for (const o of obstacles) push('obstacle', o.id, o.x + o.width / 2, o.y + o.height / 2, 'Препятствие');
     for (const t of fireTrains) push('train', t.id, t.wagons[0]?.x ?? 0, t.wagons[0]?.y ?? 0, 'Пожарный поезд');
@@ -719,36 +725,55 @@ export default function App() {
       if (!fireSource || t.wagons.length === 0) continue;
       const trainCenterX = t.wagons[0].x + (t.wagons[t.wagons.length - 1].x + t.wagons[t.wagons.length - 1].width - t.wagons[0].x) / 2;
       const customTrainPos = customPositions[t.id];
-      const branchAbove = customTrainPos?.trainBranchAbove || { x: trainCenterX, y: 268 };
-      const branchBelow = customTrainPos?.trainBranchBelow || { x: trainCenterX, y: 332 };
+      const lines = linesOf(t.id);
+      const branchXOff = lines <= 2 ? [0, 0] : [-45, -45, 45, 45];
+      const branchY = lines <= 2 ? [268, 332] : [268, 332, 268, 332];
+      const branches: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < lines; i++) {
+        const legacy = i === 0 ? customTrainPos?.trainBranchAbove : i === 1 ? customTrainPos?.trainBranchBelow : undefined;
+        const stored = trainBranchPos[`${t.id}:${i}`] ?? legacy;
+        branches.push(stored ?? { x: trainCenterX + branchXOff[i], y: branchY[i] });
+      }
 
-      const trainDist = distributePersonnel('train', t.personnel);
+      const trainDist = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, lines);
       const nozzlesCount = trainDist.nozzles;
 
-      // Распределяем ствольщиков: до 2 сверху, остальные снизу
-      const topCount = Math.min(2, nozzlesCount);
-      const bottomCount = nozzlesCount - topCount;
-
-      const nozzles: Array<{ x: number; y: number }> = [];
-      for (let i = 0; i < topCount; i++) {
-        const offset = topCount === 1 ? 0 : (i === 0 ? -15 : 15);
-        nozzles.push({ x: fireSource.x + offset, y: 275 });
+      const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
+      let left = nozzlesCount;
+      for (let li = 0; li < lines && left > 0; li++) {
+        const take = Math.min(3, left);
+        left -= take;
+        const lineNozzles: Array<{ x: number; y: number }> = [];
+        for (let i = 0; i < take; i++) {
+          const offset = take === 1 ? 0 : (i === 0 ? -15 : (i === 1 ? 0 : 15));
+          lineNozzles.push({ x: fireSource.x + offset, y: branches[li].y + (branches[li].y < 300 ? 7 : -7) });
+        }
+        nozzlesByLine.push(lineNozzles);
       }
-      for (let i = 0; i < bottomCount; i++) {
-        const offset = bottomCount === 1 ? 0 : (i === 0 ? -15 : 15);
-        nozzles.push({ x: fireSource.x + offset, y: 325 });
-      }
-
-      // Применяем кастомные позиции ствольщиков, если есть
       const customTrainNozzles = customTrainPos?.trainNozzles;
       if (customTrainNozzles) {
-        for (let i = 0; i < nozzles.length; i++) {
-          if (customTrainNozzles[i]) nozzles[i] = customTrainNozzles[i];
+        let flatIdx = 0;
+        for (const lineNozzles of nozzlesByLine) {
+          for (let j = 0; j < lineNozzles.length; j++) {
+            const c = customTrainNozzles[flatIdx];
+            if (c) lineNozzles[j] = c;
+            flatIdx++;
+          }
         }
       }
+      const nozzles: Array<{ x: number; y: number }> = [];
+      for (const lineNozzles of nozzlesByLine) {
+        for (const n of lineNozzles) nozzles.push(n);
+      }
 
-      if (topCount > 0) push('branch', `${t.id}-above`, branchAbove.x, branchAbove.y, 'РТ-80', t.id);
-      if (bottomCount > 0) push('branch', `${t.id}-below`, branchBelow.x, branchBelow.y, 'РТ-80', t.id);
+      push('person', `${t.id}-driver`, trainCenterX, t.wagons[0].y + 6, 'Водитель', t.id);
+
+      branches.forEach((b, bi) => {
+        push('branch', `${t.id}-branch-${bi}`, b.x, b.y, 'РТ-80', t.id);
+        if (trainDist.atBranch > bi) {
+          push('person', `${t.id}-branch-${bi}`, b.x, b.y - 12, 'Разветвленщик', t.id);
+        }
+      });
 
       nozzles.forEach((nozzle, i) => {
         push('nozzle', `${t.id}-train-nozzle-${i}`, nozzle.x, nozzle.y, 'Ствол', t.id);
@@ -772,7 +797,7 @@ export default function App() {
       });
     }
     return list;
-  }, [deployment, manualUnits, waterSources, obstacles, fireTrains, freePersonsPositions, fireSource, unitsToRender, wagons, customPositions, customPumpPositions, unitSideInfo, fireSpread, mainLaidMap]);
+  }, [deployment, manualUnits, waterSources, obstacles, fireTrains, freePersonsPositions, fireSource, unitsToRender, wagons, customPositions, customPumpPositions, unitSideInfo, fireSpread, mainLaidMap, trainNozzles, trainMainLines, trainBranchPos]);
 
   const consumption = useMemo(() => {
     const rows: { id: string; name: string; count: number; water: number; foam: number }[] = [];
@@ -973,7 +998,7 @@ export default function App() {
 
   const handleMouseDown = useCallback((e: React.MouseEvent, type: DragState['type'], id: string, unitId?: string) => {
     if (toolMode !== 'select' && toolMode !== 'none') {
-      if (type !== 'firefighter' && type !== 'branch' && type !== 'trainFirefighter' && type !== 'trainBranchAbove' && type !== 'trainBranchBelow') return;
+      if (type !== 'firefighter' && type !== 'branch' && type !== 'trainFirefighter' && type !== 'trainBranchAbove' && type !== 'trainBranchBelow' && type !== 'trainBranch') return;
     }
     e.stopPropagation();
     if (e.button !== 0) return;
@@ -991,7 +1016,7 @@ export default function App() {
       if (unit) {
         setDragState({ type, id, offsetX: x - unit.x, offsetY: y - unit.y });
       }
-    } else if (type === 'branch' || type === 'firefighter' || type === 'trainBranchAbove' || type === 'trainBranchBelow' || type === 'trainFirefighter') {
+    } else if (type === 'branch' || type === 'firefighter' || type === 'trainBranchAbove' || type === 'trainBranchBelow' || type === 'trainBranch' || type === 'trainFirefighter') {
       setDragState({ type, id, unitId, offsetX: x, offsetY: y });
     }
   }, [toolMode, obstacles, getSVGCoords, deployment, manualUnits, selectedElements, fireSource, customPositions, wagons]);
@@ -1225,6 +1250,12 @@ export default function App() {
           trainBranchBelow: { x: branchX, y: branchY }
         }
       }));
+    } else if (dragState.type === 'trainBranch' && dragState.unitId) {
+      const bi = Number(dragState.id.split(':')[1]);
+      if (Number.isFinite(bi)) {
+        setTrainBranchPos(prev => ({ ...prev, [`${dragState.unitId}:${bi}`]: { x, y } }));
+      }
+      return;
     } else if (dragState.type === 'trainFirefighter' && dragState.unitId) {
       const nozzleIndex = parseInt(dragState.id.split('-').pop() || '0');
       let nozzleX = x;
@@ -2343,11 +2374,11 @@ export default function App() {
                         <label className="text-[9px] text-gray-400 block mb-0.5">Экипаж (чел.):</label>
                         <input
                           type="number"
-                          min="2"
-                          max="16"
+                          min="1"
+                          max="20"
                           value={train.personnel}
                           onChange={e => {
-                            const val = Math.max(2, Math.min(16, parseInt(e.target.value, 10) || 2));
+                            const val = Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1));
                             setFireTrains(prev => prev.map(t =>
                               t.id === selectedFireTrainId ? { ...t, personnel: val } : t
                             ));
@@ -2357,33 +2388,58 @@ export default function App() {
                       </div>
                     );
                   })()}
-                  {(() => {
-                    const t = fireTrains.find(x => x.id === selectedFireTrainId);
-                    if (!t) return null;
-                    const n = distributePersonnel('train', t.personnel).nozzles;
-                    if (n === 0) return null;
-                    return (
-                      <div className="mt-2 space-y-1">
-                        <div className="text-[9px] text-gray-400">Типы стволов:</div>
-                        {Array.from({ length: n }, (_, i) => {
-                          const nt = nozzleTypeOf(t.id, i);
-                          return (
-                            <div key={i} className="flex items-center gap-1">
-                              <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
-                              <select value={nt.id} title={nozzleTooltip(nt)}
-                                onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
-                                className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
-                                <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                              </select>
-                              <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
+                    {(() => {
+                      const t = fireTrains.find(x => x.id === selectedFireTrainId);
+                      if (!t) return null;
+                      const lines = linesOf(t.id);
+                      const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, lines);
+                      const maxNoz = Math.max(0, Math.min(8, 3 * lines, t.personnel - 1 - lines));
+                      if (d.nozzles === 0) return null;
+                      return (
+                        <div className="mt-2 space-y-1">
+                          <label className="text-[9px] text-gray-400 block">Магистральных линий (1–4):</label>
+                          <input type="number" min={1} max={4} value={lines}
+                            onChange={e => {
+                              const v = Math.max(1, Math.min(4, Math.floor(Number(e.target.value) || 1)));
+                              if (d.nozzles > 3 * v) { setTrainWarn('Разветвление не может обеспечить такое количество стволов'); return; }
+                              setTrainWarn(null);
+                              setTrainMainLines(prev => ({ ...prev, [t.id]: v }));
+                            }}
+                            className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600" />
+                          <label className="text-[9px] text-gray-400 block mt-1">Стволов (макс. {maxNoz}):</label>
+                          <input type="number" min={0} max={maxNoz} value={d.nozzles}
+                            onChange={e => {
+                              const v = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                              if (v > 3 * lines) { setTrainWarn('Разветвление не может обеспечить такое количество стволов'); return; }
+                              if (v > maxNoz) { setTrainWarn('Не хватает экипажа: нужен 1 водитель и по 1 на каждое разветвление'); return; }
+                              setTrainWarn(null);
+                              setTrainNozzles(prev => ({ ...prev, [t.id]: v }));
+                            }}
+                            className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600" />
+                          {trainWarn && <div className="text-[9px] text-red-300 mt-1">⚠️ {trainWarn}</div>}
+                          <div className="text-[9px] text-gray-500 mt-1">
+                            Водитель: {d.atVehicle} · На разветвлениях: {d.atBranch} · Ствольщиков: {d.nozzles} · Свободных: {d.free}
+                          </div>
+                          <div className="text-[9px] text-gray-400">Типы стволов:</div>
+                          {Array.from({ length: d.nozzles }, (_, i) => {
+                            const nt = nozzleTypeOf(t.id, i);
+                            return (
+                              <div key={i} className="flex items-center gap-1">
+                                <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
+                                <select value={nt.id} title={nozzleTooltip(nt)}
+                                  onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
+                                  className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
+                                  <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                  <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                  <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                </select>
+                                <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   {(() => {
                     const isPTWDeployed = fireTrainPTW[selectedFireTrainId];
                     if (!isPTWDeployed && fireSource) {
@@ -2484,7 +2540,7 @@ export default function App() {
                       }
                     }
                     for (const t of activeTrains) {
-                      const d = distributePersonnel('train', t.personnel);
+                      const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, linesOf(t.id));
                       nozzles += d.nozzles;
                       people += d.nozzles + d.atVehicle + d.atBranch + d.free;
                     }
@@ -2534,7 +2590,7 @@ export default function App() {
                         freeFromUnits += d.free;
                       }
                       for (const t of activeTrains) {
-                        const d = distributePersonnel('train', t.personnel);
+                        const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, linesOf(t.id));
                         nozzles += d.nozzles;
                         atVehicle += d.atVehicle;
                         atBranch += d.atBranch;
@@ -2757,7 +2813,7 @@ export default function App() {
                     ))}
                     <text x={train.wagons[0].x + (train.wagons[train.wagons.length - 1].x + train.wagons[train.wagons.length - 1].width - train.wagons[0].x) / 2} y={train.wagons[0].y - 15} textAnchor="middle" fill="#ff4444" fontSize="8" fontFamily="sans-serif" fontWeight="bold">ПОЖАРНЫЙ ПОЕЗД</text>
                     {(() => {
-                      const trainDist = distributePersonnel('train', train.personnel);
+                      const trainDist = distributePersonnel('train', train.personnel, trainNozzles[train.id], true, linesOf(train.id));
                       if (trainDist.atVehicle === 0) return null;
                       const cx = train.wagons[0].x + (train.wagons[train.wagons.length - 1].x + train.wagons[train.wagons.length - 1].width - train.wagons[0].x) / 2;
                       const cy = train.wagons[0].y + train.wagons[0].height + 12;
@@ -2777,33 +2833,45 @@ export default function App() {
                 const trainCenterY = train.wagons[0].y + train.wagons[0].height / 2;
 
                 const customTrainPos = customPositions[train.id];
-                const branchAbove = customTrainPos?.trainBranchAbove || { x: trainCenterX, y: 268 };
-                const branchBelow = customTrainPos?.trainBranchBelow || { x: trainCenterX, y: 332 };
+                const lines = linesOf(train.id);
+                const branchXOff = lines <= 2 ? [0, 0] : [-45, -45, 45, 45];
+                const branchY = lines <= 2 ? [268, 332] : [268, 332, 268, 332];
+                const branches: Array<{ x: number; y: number }> = [];
+                for (let i = 0; i < lines; i++) {
+                  const legacy = i === 0 ? customTrainPos?.trainBranchAbove : i === 1 ? customTrainPos?.trainBranchBelow : undefined;
+                  const stored = trainBranchPos[`${train.id}:${i}`] ?? legacy;
+                  branches.push(stored ?? { x: trainCenterX + branchXOff[i], y: branchY[i] });
+                }
 
-                const trainDist = distributePersonnel('train', train.personnel);
+                const trainDist = distributePersonnel('train', train.personnel, trainNozzles[train.id], true, lines);
                 const nozzlesCount = trainDist.nozzles;
 
-                // Распределяем ствольщиков: до 2 сверху, остальные снизу
-                const topCount = Math.min(2, nozzlesCount);
-                const bottomCount = nozzlesCount - topCount;
-
-                const nozzles: Array<{ x: number; y: number }> = [];
-                for (let i = 0; i < topCount; i++) {
-                  const offset = topCount === 1 ? 0 : (i === 0 ? -15 : 15);
-                  nozzles.push({ x: fireSource.x + offset, y: 275 });
+                // Распределяем ствольщиков по линиям, не более 3 на линию
+                const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
+                let left = nozzlesCount;
+                for (let li = 0; li < lines && left > 0; li++) {
+                  const take = Math.min(3, left);
+                  left -= take;
+                  const lineNozzles: Array<{ x: number; y: number }> = [];
+                  for (let i = 0; i < take; i++) {
+                    const offset = take === 1 ? 0 : (i === 0 ? -15 : (i === 1 ? 0 : 15));
+                    lineNozzles.push({ x: fireSource.x + offset, y: branches[li].y + (branches[li].y < 300 ? 7 : -7) });
+                  }
+                  nozzlesByLine.push(lineNozzles);
                 }
-                for (let i = 0; i < bottomCount; i++) {
-                  const offset = bottomCount === 1 ? 0 : (i === 0 ? -15 : 15);
-                  nozzles.push({ x: fireSource.x + offset, y: 325 });
-                }
-
                 // Применяем кастомные позиции ствольщиков, если есть
                 const customTrainNozzles = customTrainPos?.trainNozzles;
                 if (customTrainNozzles) {
-                  for (let i = 0; i < nozzles.length; i++) {
-                    if (customTrainNozzles[i]) nozzles[i] = customTrainNozzles[i];
+                  let flatIdx = 0;
+                  for (const lineNozzles of nozzlesByLine) {
+                    for (let j = 0; j < lineNozzles.length; j++) {
+                      const c = customTrainNozzles[flatIdx];
+                      if (c) lineNozzles[j] = c;
+                      flatIdx++;
+                    }
                   }
                 }
+                const nozzles = nozzlesByLine.flat();
 
                 const HOSE_SEGMENT_LENGTH = 40;
                 const calculateConnections = (x1: number, y1: number, x2: number, y2: number) => {
@@ -2827,88 +2895,56 @@ export default function App() {
                   return connections;
                 };
 
-                const trainToAboveConnections = calculateConnections(trainCenterX, trainCenterY, branchAbove.x, branchAbove.y);
-                const trainToBelowConnections = calculateConnections(trainCenterX, trainCenterY, branchBelow.x, branchBelow.y);
-
                 return (
                   <g key={`train-ptw-${train.id}`}>
-                    {topCount > 0 && (
-                      <line x1={trainCenterX} y1={trainCenterY} x2={branchAbove.x} y2={branchAbove.y} stroke="#000" strokeWidth="3" />
-                    )}
-                    {bottomCount > 0 && (
-                      <line x1={trainCenterX} y1={trainCenterY} x2={branchBelow.x} y2={branchBelow.y} stroke="#000" strokeWidth="3" />
-                    )}
-
-                    {topCount > 0 && trainToAboveConnections.map((conn, idx) => (
-                      <g key={`train-above-conn-${idx}`}>
-                        <circle cx={conn.x} cy={conn.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
-                        <circle cx={conn.x} cy={conn.y} r="1.5" fill="#888" />
-                      </g>
+                    {branches.map((b, bi) => (
+                      <line key={`train-branch-line-${bi}`} x1={trainCenterX} y1={trainCenterY} x2={b.x} y2={b.y} stroke="#000" strokeWidth="3" />
                     ))}
-                    {bottomCount > 0 && trainToBelowConnections.map((conn, idx) => (
-                      <g key={`train-below-conn-${idx}`}>
-                        <circle cx={conn.x} cy={conn.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
-                        <circle cx={conn.x} cy={conn.y} r="1.5" fill="#888" />
-                      </g>
-                    ))}
-
-                    {topCount > 0 && (
-                      <g
-                        onMouseDown={e => handleMouseDown(e, 'trainBranchAbove', train.id, train.id)}
-                        style={{ cursor: 'move' }}
-                      >
-                        <rect x={branchAbove.x - 8} y={branchAbove.y - 6} width="16" height="12" fill="#1565c0" stroke="#fff" strokeWidth="1" rx="2" />
-                        <text x={branchAbove.x} y={branchAbove.y + 2} textAnchor="middle" fill="#fff" fontSize="5" fontWeight="bold">РТ-80</text>
-                      </g>
-                    )}
-                    {bottomCount > 0 && (
-                      <g
-                        onMouseDown={e => handleMouseDown(e, 'trainBranchBelow', train.id, train.id)}
-                        style={{ cursor: 'move' }}
-                      >
-                        <rect x={branchBelow.x - 8} y={branchBelow.y - 6} width="16" height="12" fill="#1565c0" stroke="#fff" strokeWidth="1" rx="2" />
-                        <text x={branchBelow.x} y={branchBelow.y + 2} textAnchor="middle" fill="#fff" fontSize="5" fontWeight="bold">РТ-80</text>
-                      </g>
-                    )}
-
-                    {/* Человечки на разветвлениях: 1 → верхнее, 2 → оба */}
-                    {topCount > 0 && trainDist.atBranch >= 1 && (
-                      <g>
-                        <circle cx={branchAbove.x} cy={branchAbove.y - 12} r="4" fill="#ffeb3b" opacity="0.6" />
-                        <text x={branchAbove.x} y={branchAbove.y - 10} textAnchor="middle" fontSize="5">🧑‍🚒</text>
-                      </g>
-                    )}
-                    {bottomCount > 0 && trainDist.atBranch >= 2 && (
-                      <g>
-                        <circle cx={branchBelow.x} cy={branchBelow.y + 12} r="4" fill="#ffeb3b" opacity="0.6" />
-                        <text x={branchBelow.x} y={branchBelow.y + 14} textAnchor="middle" fontSize="5">🧑‍🚒</text>
-                      </g>
-                    )}
-
-                    {topCount > 0 && nozzles.slice(0, topCount).map((nozzle, idx) => (
-                      <line key={`above-${idx}`} x1={branchAbove.x} y1={branchAbove.y} x2={nozzle.x} y2={nozzle.y} stroke="#000" strokeWidth="2.5" />
-                    ))}
-                    {bottomCount > 0 && nozzles.slice(topCount, topCount + bottomCount).map((nozzle, idx) => (
-                      <line key={`below-${idx}`} x1={branchBelow.x} y1={branchBelow.y} x2={nozzle.x} y2={nozzle.y} stroke="#000" strokeWidth="2.5" />
-                    ))}
-
-                    {topCount > 0 && nozzles.slice(0, topCount).map((nozzle, idx) => {
-                      const connections = calculateConnections(branchAbove.x, branchAbove.y, nozzle.x, nozzle.y);
-                      return connections.map((conn, cidx) => (
-                        <g key={`above-nozzle-${idx}-conn-${cidx}`}>
+                    {branches.map((b, bi) => {
+                      const conns = calculateConnections(trainCenterX, trainCenterY, b.x, b.y);
+                      return conns.map((conn, idx) => (
+                        <g key={`train-branch-conn-${bi}-${idx}`}>
                           <circle cx={conn.x} cy={conn.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
                           <circle cx={conn.x} cy={conn.y} r="1.5" fill="#888" />
                         </g>
                       ));
                     })}
-                    {bottomCount > 0 && nozzles.slice(topCount, topCount + bottomCount).map((nozzle, idx) => {
-                      const connections = calculateConnections(branchBelow.x, branchBelow.y, nozzle.x, nozzle.y);
-                      return connections.map((conn, cidx) => (
-                        <g key={`below-nozzle-${idx}-conn-${cidx}`}>
-                          <circle cx={conn.x} cy={conn.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
-                          <circle cx={conn.x} cy={conn.y} r="1.5" fill="#888" />
+
+                    {branches.map((b, bi) => (
+                      <g
+                        onMouseDown={e => handleMouseDown(e, 'trainBranch', `${train.id}:${bi}`, train.id)}
+                        style={{ cursor: 'move' }}
+                      >
+                        <rect x={b.x - 8} y={b.y - 6} width="16" height="12" fill="#1565c0" stroke="#fff" strokeWidth="1" rx="2" />
+                        <text x={b.x} y={b.y + 2} textAnchor="middle" fill="#fff" fontSize="5" fontWeight="bold">РТ-80</text>
+                      </g>
+                    ))}
+
+                    {branches.map((b, bi) => {
+                      const lineNozzles = nozzlesByLine[bi] ?? [];
+                      const hasBranchPerson = trainDist.atBranch > bi;
+                      return (
+                        <g key={`train-branch-person-${bi}`}>
+                          {lineNozzles.map((nozzle, nidx) => (
+                            <line key={`branch-nozzle-line-${bi}-${nidx}`} x1={b.x} y1={b.y} x2={nozzle.x} y2={nozzle.y} stroke="#000" strokeWidth="2.5" />
+                          ))}
+                          {lineNozzles.map((nozzle, nidx) => {
+                            const conns = calculateConnections(b.x, b.y, nozzle.x, nozzle.y);
+                            return conns.map((conn, cidx) => (
+                              <g key={`branch-nozzle-conn-${bi}-${nidx}-${cidx}`}>
+                                <circle cx={conn.x} cy={conn.y} r="3" fill="#333" stroke="#666" strokeWidth="1" />
+                                <circle cx={conn.x} cy={conn.y} r="1.5" fill="#888" />
+                              </g>
+                            ));
+                          })}
+                          {hasBranchPerson && (
+                            <g>
+                              <circle cx={b.x} cy={b.y - 12} r="4" fill="#ffeb3b" opacity="0.6" />
+                              <text x={b.x} y={b.y - 10} textAnchor="middle" fontSize="5">🧑‍🚒</text>
+                            </g>
+                          )}
                         </g>
-                      ));
+                      );
                     })}
 
                     {nozzles.map((nozzle, idx) => {
