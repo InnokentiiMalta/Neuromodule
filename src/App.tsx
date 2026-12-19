@@ -513,6 +513,8 @@ function routeHoseAlongCorridor(
 
 const METERS_PER_UNIT = 0.5;
 
+const fmtFlow = (v: number) => Number(v.toFixed(2)).toString();
+
 export default function App() {
   const [wagons, setWagons] = useLocalStorageState<Wagon[]>('map_wagons', generateDefaultWagons());
   const [fireSource, setFireSource] = useLocalStorageState<FireSource | null>('map_fireSource', null);
@@ -713,6 +715,46 @@ export default function App() {
     for (const o of obstacles) push('obstacle', o.id, o.x + o.width / 2, o.y + o.height / 2, 'Препятствие');
     for (const t of fireTrains) push('train', t.id, t.wagons[0]?.x ?? 0, t.wagons[0]?.y ?? 0, 'Пожарный поезд');
     for (const p of freePersonsPositions) push('person', `${p.unitId}-free-${p.freeIdx}`, p.x, p.y, 'Свободный', p.unitId);
+    for (const t of fireTrains) {
+      if (!fireSource || t.wagons.length === 0) continue;
+      const trainCenterX = t.wagons[0].x + (t.wagons[t.wagons.length - 1].x + t.wagons[t.wagons.length - 1].width - t.wagons[0].x) / 2;
+      const customTrainPos = customPositions[t.id];
+      const branchAbove = customTrainPos?.trainBranchAbove || { x: trainCenterX, y: 268 };
+      const branchBelow = customTrainPos?.trainBranchBelow || { x: trainCenterX, y: 332 };
+
+      const trainDist = distributePersonnel('train', t.personnel);
+      const nozzlesCount = trainDist.nozzles;
+
+      // Распределяем ствольщиков: до 2 сверху, остальные снизу
+      const topCount = Math.min(2, nozzlesCount);
+      const bottomCount = nozzlesCount - topCount;
+
+      const nozzles: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < topCount; i++) {
+        const offset = topCount === 1 ? 0 : (i === 0 ? -15 : 15);
+        nozzles.push({ x: fireSource.x + offset, y: 275 });
+      }
+      for (let i = 0; i < bottomCount; i++) {
+        const offset = bottomCount === 1 ? 0 : (i === 0 ? -15 : 15);
+        nozzles.push({ x: fireSource.x + offset, y: 325 });
+      }
+
+      // Применяем кастомные позиции ствольщиков, если есть
+      const customTrainNozzles = customTrainPos?.trainNozzles;
+      if (customTrainNozzles) {
+        for (let i = 0; i < nozzles.length; i++) {
+          if (customTrainNozzles[i]) nozzles[i] = customTrainNozzles[i];
+        }
+      }
+
+      if (topCount > 0) push('branch', `${t.id}-above`, branchAbove.x, branchAbove.y, 'РТ-80', t.id);
+      if (bottomCount > 0) push('branch', `${t.id}-below`, branchBelow.x, branchBelow.y, 'РТ-80', t.id);
+
+      nozzles.forEach((nozzle, i) => {
+        push('nozzle', `${t.id}-train-nozzle-${i}`, nozzle.x, nozzle.y, 'Ствол', t.id);
+        push('person', `${t.id}-train-op-${i}`, nozzle.x, nozzle.y - 12, 'Ствольщик', t.id);
+      });
+    }
     if (fireSource) for (const { unit, offset, total } of unitsToRender) {
       const unitWidth = unit.type === 'asa' ? 55 : 44;
       const d = distributePersonnel(unit.type as any, unit.personnel, ((unit as any).nozzles ?? unit.hoses) || 0, isMainLaid(unit.id));
@@ -731,6 +773,37 @@ export default function App() {
     }
     return list;
   }, [deployment, manualUnits, waterSources, obstacles, fireTrains, freePersonsPositions, fireSource, unitsToRender, wagons, customPositions, customPumpPositions, unitSideInfo, fireSpread, mainLaidMap]);
+
+  const consumption = useMemo(() => {
+    const rows: { id: string; name: string; count: number; water: number; foam: number }[] = [];
+    const byId = new Map<string, number>();
+    const counters = new Map<string, number>();
+    const all = [...(deployment?.units || []), ...manualUnits];
+    for (const e of selectionEntities) {
+      if (e.kind !== 'nozzle' || !e.ownerId) continue;
+      const owner = e.ownerId;
+      const idx = counters.get(owner) ?? 0;
+      counters.set(owner, idx + 1);
+      const t = nozzleTypeOf(owner, idx);
+      let r = byId.get(owner);
+      if (r === undefined) {
+        const train = fireTrains.find(x => x.id === owner);
+        const name = all.find(x => x.id === owner)?.name ?? (train ? 'Пожарный поезд' : owner);
+        rows.push({ id: owner, name, count: 0, water: 0, foam: 0 });
+        r = rows.length - 1;
+        byId.set(owner, r);
+      }
+      rows[r].count += 1;
+      rows[r].water += t.water;
+      rows[r].foam += t.foam ?? 0;
+    }
+    return {
+      rows,
+      totalCount: rows.reduce((s, r) => s + r.count, 0),
+      totalWater: rows.reduce((s, r) => s + r.water, 0),
+      totalFoam: rows.reduce((s, r) => s + r.foam, 0),
+    };
+  }, [selectionEntities, nozzleTypeMap, deployment, manualUnits, fireTrains]);
 
   const deleteSelected = () => {
     const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
@@ -2426,6 +2499,49 @@ export default function App() {
                         </span>
                       </div>
                     ))}
+                    <div className="mt-2 pt-2 border-t border-gray-700/60">
+                      <div className="text-[10px] font-semibold text-gray-300 mb-1">💧 Фактический расход</div>
+                      {consumption.totalCount === 0 ? (
+                        <div className="text-[9px] text-gray-500 italic">Стволы не поданы — расход отсутствует.</div>
+                      ) : (
+                        <>
+                          <div className="max-h-40 overflow-y-auto rounded border border-gray-700/60 [scrollbar-width:thin] [scrollbar-color:rgba(56,189,248,.5)_rgba(15,23,42,.6)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-slate-900/60 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-sky-400/50 [&::-webkit-scrollbar-thumb:hover]:bg-sky-300/80">
+                            <table className="w-full text-[9px] tabular-nums">
+                              <thead className="sticky top-0 bg-gray-800/95 backdrop-blur-sm">
+                                <tr className="text-gray-400">
+                                  <th className="text-left font-normal px-1.5 py-1">Единица</th>
+                                  <th className="text-right font-normal px-1 py-1">Ств.</th>
+                                  <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Расход воды, л/с">Вода</th>
+                                  <th className="text-right font-normal px-1.5 py-1 text-emerald-300/80" title="Расход пенообразователя, л/с">ПО</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {consumption.rows.map(r => (
+                                  <tr key={r.id} className="border-t border-gray-700/40">
+                                    <td className="px-1.5 py-1 text-gray-300 truncate max-w-[90px]" title={r.name}>{r.name}</td>
+                                    <td className="px-1 py-1 text-right text-gray-400">{r.count}</td>
+                                    <td className="px-1 py-1 text-right text-sky-300">{fmtFlow(r.water)}</td>
+                                    <td className="px-1.5 py-1 text-right text-emerald-300">{r.foam > 0 ? fmtFlow(r.foam) : '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                              <tfoot className="sticky bottom-0 bg-gray-800/95 backdrop-blur-sm">
+                                <tr className="border-t border-gray-600">
+                                  <td className="px-1.5 py-1 font-semibold text-gray-200">ИТОГО</td>
+                                  <td className="px-1 py-1 text-right font-semibold text-gray-200">{consumption.totalCount}</td>
+                                  <td className="px-1 py-1 text-right font-semibold text-sky-300">{fmtFlow(consumption.totalWater)}</td>
+                                  <td className="px-1.5 py-1 text-right font-semibold text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                          <div className="text-[9px] text-gray-500 mt-1">
+                            л/с · вода ≈ <span className="text-sky-300/80">{fmtFlow(consumption.totalWater * 0.06)} м³/мин</span>
+                            {consumption.totalFoam > 0 && <> · ПО ≈ <span className="text-emerald-300/80">{fmtFlow(consumption.totalFoam * 0.06)} м³/мин</span></>}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 
