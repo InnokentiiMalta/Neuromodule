@@ -834,7 +834,27 @@ export default function App() {
     }) } : prev);
     setWaterSources(prev => prev.filter(w => !waterIds.has(w.id)));
     setObstacles(prev => prev.filter(o => !obstacleIds.has(o.id)));
-    setFireTrains(prev => prev.filter(t => !trainIds.has(t.id)));
+    const trainNozzleIdx = new Map<string, Set<number>>();
+    const trainFreeCut = new Map<string, number>();
+    const trainBranchAll = new Set<string>();
+    for (const e of sel) {
+      const owner = e.ownerId;
+      if (!owner || !fireTrains.some(t => t.id === owner)) continue;
+      if (e.kind === 'nozzle') {
+        const i = Number(e.id.split('-train-nozzle-')[1]);
+        if (!trainNozzleIdx.has(owner)) trainNozzleIdx.set(owner, new Set());
+        if (Number.isFinite(i)) trainNozzleIdx.get(owner)!.add(i);
+      } else if (e.kind === 'branch') {
+        trainBranchAll.add(owner);
+      } else if (e.kind === 'person' && !e.id.includes('-train-op-')) {
+        trainFreeCut.set(owner, (trainFreeCut.get(owner) || 0) + 1);
+      }
+    }
+    setFireTrains(prev => prev.filter(t => !trainIds.has(t.id)).map(t => {
+      if (trainBranchAll.has(t.id)) return { ...t, personnel: 1 };
+      const cut = (trainNozzleIdx.get(t.id)?.size ?? 0) + (trainFreeCut.get(t.id) ?? 0);
+      return cut ? { ...t, personnel: Math.max(1, t.personnel - cut) } : t;
+    }));
     for (const id of branchOwners) setMainLaid(id, false);
     setSelectedKeys([]);
   };
@@ -956,6 +976,8 @@ export default function App() {
       if (type !== 'firefighter' && type !== 'branch' && type !== 'trainFirefighter' && type !== 'trainBranchAbove' && type !== 'trainBranchBelow') return;
     }
     e.stopPropagation();
+    if (e.button !== 0) return;
+    setPanStart(null);
     const { x, y } = getSVGCoords(e);
 
     if (type === 'obstacle') {
@@ -1778,6 +1800,30 @@ export default function App() {
     if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [highlightedUnitId]);
 
+  useEffect(() => {
+    const release = () => {
+      setDragState(null);
+      setPanStart(null);
+      dragNozzlesRef.current = null;
+      dragFreeRef.current = null;
+      setIsSelecting(false);
+      setSelectionBox(null);
+    };
+    window.addEventListener('mouseup', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('mouseup', release);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!panStart) return;
+    const prev = document.body.style.cursor;
+    document.body.style.cursor = 'move';
+    return () => { document.body.style.cursor = prev; };
+  }, [panStart]);
+
   return (
     <div className="h-screen bg-gray-900 text-white flex flex-col overflow-hidden">
       <header className="bg-gradient-to-r from-gray-800 to-gray-900 border-b border-gray-700 px-4 py-2 shadow-lg flex-shrink-0">
@@ -2312,6 +2358,33 @@ export default function App() {
                     );
                   })()}
                   {(() => {
+                    const t = fireTrains.find(x => x.id === selectedFireTrainId);
+                    if (!t) return null;
+                    const n = distributePersonnel('train', t.personnel).nozzles;
+                    if (n === 0) return null;
+                    return (
+                      <div className="mt-2 space-y-1">
+                        <div className="text-[9px] text-gray-400">Типы стволов:</div>
+                        {Array.from({ length: n }, (_, i) => {
+                          const nt = nozzleTypeOf(t.id, i);
+                          return (
+                            <div key={i} className="flex items-center gap-1">
+                              <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
+                              <select value={nt.id} title={nozzleTooltip(nt)}
+                                onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
+                                className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
+                                <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                              </select>
+                              <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                  {(() => {
                     const isPTWDeployed = fireTrainPTW[selectedFireTrainId];
                     if (!isPTWDeployed && fireSource) {
                       return (
@@ -2564,6 +2637,7 @@ export default function App() {
                   e.preventDefault();
                   const { x, y } = getSVGCoords(e);
                   setPanStart({ x, y, panX: panOffset.x, panY: panOffset.y });
+                  setDragState(null);
                   return;
                 }
                 if (toolMode === 'selection') {
@@ -2586,7 +2660,7 @@ export default function App() {
               onMouseLeave={handleMouseUp}
               onContextMenu={(e) => e.preventDefault()}
               onAuxClick={(e) => e.preventDefault()}
-              style={{ cursor: placingUnit ? 'cell' : toolMode === 'fire' ? 'crosshair' : toolMode === 'obstacle' ? 'cell' : toolMode === 'water' ? 'cell' : toolMode === 'select' ? 'move' : toolMode === 'selection' ? 'crosshair' : toolMode === 'ruler' ? 'crosshair' : 'pointer' }}
+              style={{ cursor: panStart ? 'move' : placingUnit ? 'cell' : toolMode === 'fire' ? 'crosshair' : toolMode === 'obstacle' ? 'cell' : toolMode === 'water' ? 'cell' : toolMode === 'select' ? 'move' : toolMode === 'selection' ? 'crosshair' : toolMode === 'ruler' ? 'crosshair' : 'pointer' }}
             >
               <defs>
                 <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
@@ -2852,6 +2926,7 @@ export default function App() {
                           onMouseDown={e => handleMouseDown(e, 'trainFirefighter', `${train.id}-${idx}`, train.id)}
                           style={{ cursor: 'move' }}
                         >
+                          <title>{nozzleTooltip(nozzleTypeOf(train.id, idx))}</title>
                           <circle cx={nozzle.x} cy={nozzle.y} r="12" fill="transparent" />
                           <line x1={nozzle.x} y1={nozzle.y} x2={fireSource.x} y2={fireSource.y}
                             stroke="#4fc3f7" strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
@@ -2876,6 +2951,9 @@ export default function App() {
                             strokeWidth="2"
                             strokeLinecap="round"
                           />
+                          <text x={nozzle.x} y={nozzle.y - 14} textAnchor="middle" fill="#7dd3fc" fontSize="5" fontWeight="bold" style={{ pointerEvents: 'none' }}>
+                            {nozzleTypeOf(train.id, idx).name}
+                          </text>
                           <text x={nozzle.x} y={nozzle.y + 3} textAnchor="middle" fill="#fff" fontSize="7" fontWeight="bold">🧑‍🚒</text>
                         </g>
                       );
