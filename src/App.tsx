@@ -735,7 +735,7 @@ export default function App() {
         branches.push(stored ?? { x: trainCenterX + branchXOff[i], y: branchY[i] });
       }
 
-      const trainDist = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, lines);
+      const trainDist = distributePersonnel('train', t.personnel, trainNozzles[t.id], !!fireTrainPTW[t.id], lines);
       const nozzlesCount = trainDist.nozzles;
 
       const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
@@ -768,17 +768,19 @@ export default function App() {
 
       push('person', `${t.id}-driver`, trainCenterX, t.wagons[0].y + 6, 'Водитель', t.id);
 
-      branches.forEach((b, bi) => {
-        push('branch', `${t.id}-branch-${bi}`, b.x, b.y, 'РТ-80', t.id);
-        if (trainDist.atBranch > bi) {
-          push('person', `${t.id}-branch-${bi}`, b.x, b.y - 12, 'Разветвленщик', t.id);
-        }
-      });
+      if (fireTrainPTW[t.id]) {
+        branches.forEach((b, bi) => {
+          push('branch', `${t.id}-branch-${bi}`, b.x, b.y, 'РТ-80', t.id);
+          if (trainDist.atBranch > bi) {
+            push('person', `${t.id}-branch-${bi}`, b.x, b.y - 12, 'Разветвленщик', t.id);
+          }
+        });
 
-      nozzles.forEach((nozzle, i) => {
-        push('nozzle', `${t.id}-train-nozzle-${i}`, nozzle.x, nozzle.y, 'Ствол', t.id);
-        push('person', `${t.id}-train-op-${i}`, nozzle.x, nozzle.y - 12, 'Ствольщик', t.id);
-      });
+        nozzles.forEach((nozzle, i) => {
+          push('nozzle', `${t.id}-train-nozzle-${i}`, nozzle.x, nozzle.y, 'Ствол', t.id);
+          push('person', `${t.id}-train-op-${i}`, nozzle.x, nozzle.y - 12, 'Ствольщик', t.id);
+        });
+      }
     }
     if (fireSource) for (const { unit, offset, total } of unitsToRender) {
       const unitWidth = unit.type === 'asa' ? 55 : 44;
@@ -2394,7 +2396,6 @@ export default function App() {
                       const lines = linesOf(t.id);
                       const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, lines);
                       const maxNoz = Math.max(0, Math.min(8, 3 * lines, t.personnel - 1 - lines));
-                      if (d.nozzles === 0) return null;
                       return (
                         <div className="mt-2 space-y-1">
                           <label className="text-[9px] text-gray-400 block">Магистральных линий (1–4):</label>
@@ -2420,23 +2421,32 @@ export default function App() {
                           <div className="text-[9px] text-gray-500 mt-1">
                             Водитель: {d.atVehicle} · На разветвлениях: {d.atBranch} · Ствольщиков: {d.nozzles} · Свободных: {d.free}
                           </div>
-                          <div className="text-[9px] text-gray-400">Типы стволов:</div>
-                          {Array.from({ length: d.nozzles }, (_, i) => {
-                            const nt = nozzleTypeOf(t.id, i);
-                            return (
-                              <div key={i} className="flex items-center gap-1">
-                                <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
-                                <select value={nt.id} title={nozzleTooltip(nt)}
-                                  onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
-                                  className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
-                                  <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                  <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                  <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                </select>
-                                <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
-                              </div>
-                            );
-                          })}
+                          {lines > d.atBranch && (
+                            <div className="text-[9px] text-amber-300/80 mt-0.5">
+                              Экипажа хватает только на {d.atBranch} разветвлени{d.atBranch === 1 ? 'е' : 'я'} из {lines}
+                            </div>
+                          )}
+                          {d.nozzles > 0 && (
+                            <>
+                              <div className="text-[9px] text-gray-400">Типы стволов:</div>
+                              {Array.from({ length: d.nozzles }, (_, i) => {
+                                const nt = nozzleTypeOf(t.id, i);
+                                return (
+                                  <div key={i} className="flex items-center gap-1">
+                                    <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
+                                    <select value={nt.id} title={nozzleTooltip(nt)}
+                                      onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
+                                      className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
+                                      <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                      <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                      <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                    </select>
+                                    <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
+                                  </div>
+                                );
+                              })}
+                            </>
+                          )}
                         </div>
                       );
                     })()}
@@ -2521,7 +2531,6 @@ export default function App() {
                 <div className="grid grid-cols-3 gap-1 mb-2">
                   {(() => {
                     const allUnits = hasRolePlacement ? manualUnits : [...(deployment?.units || []), ...manualUnits];
-                    const activeTrains = fireTrains.filter(t => fireTrainPTW[t.id]);
                     let nozzles = 0, people = 0;
                     const manualOnlyCount = manualUnits.filter(u => u.role !== 'Рекомендовано ML' && u.role !== 'Фактические силы').length;
                     for (const u of allUnits) {
@@ -2539,15 +2548,16 @@ export default function App() {
                         people += u.personnel;
                       }
                     }
-                    for (const t of activeTrains) {
-                      const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, linesOf(t.id));
+                    for (const t of fireTrains) {
+                      const laid = !!fireTrainPTW[t.id];
+                      const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], laid, linesOf(t.id));
                       nozzles += d.nozzles;
                       people += d.nozzles + d.atVehicle + d.atBranch + d.free;
                     }
                     return (
                       <>
                         <div className="bg-gray-700/80 rounded p-1 text-center">
-                          <div className="text-sm font-bold">{allUnits.length + activeTrains.length}</div>
+                          <div className="text-sm font-bold">{allUnits.length + fireTrains.length}</div>
                           <div className="text-[8px] text-gray-400">Техника</div>
                         </div>
                         <div className="bg-gray-700/80 rounded p-1 text-center">
@@ -2571,7 +2581,6 @@ export default function App() {
                   <div className="space-y-0.5 text-[8px] text-gray-400">
                     {(() => {
                       const allUnits = [...(deployment?.units || []), ...manualUnits];
-                      const activeTrains = fireTrains.filter(t => fireTrainPTW[t.id]);
                       let nozzles = 0, atVehicle = 0, atBranch = 0, freeFromUnits = 0;
                       for (const u of allUnits) {
                         const isManual = manualUnits.some(m => m.id === u.id);
@@ -2589,8 +2598,9 @@ export default function App() {
                         atBranch += d.atBranch;
                         freeFromUnits += d.free;
                       }
-                      for (const t of activeTrains) {
-                        const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, linesOf(t.id));
+                      for (const t of fireTrains) {
+                        const laid = !!fireTrainPTW[t.id];
+                        const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], laid, linesOf(t.id));
                         nozzles += d.nozzles;
                         atVehicle += d.atVehicle;
                         atBranch += d.atBranch;
@@ -2625,6 +2635,14 @@ export default function App() {
                         <span>{(deployment?.units?.length ?? 0) + idx + 1}. {unit.name}</span>
                         <span className={unit.ptvDeployed ? "text-blue-400" : "text-gray-500"}>
                           {unit.role === 'Рекомендовано ML' ? 'Рекомендация' : unit.role === 'Фактические силы' ? 'Факт' : 'Вручную'}
+                        </span>
+                      </div>
+                    ))}
+                    {fireTrains.map((t, idx) => (
+                      <div key={t.id} className="text-[8px] text-red-300 flex justify-between">
+                        <span>{(deployment?.units?.length ?? 0) + manualUnits.length + idx + 1}. Пожарный поезд</span>
+                        <span className={fireTrainPTW[t.id] ? "text-green-400" : "text-red-400"}>
+                          {fireTrainPTW[t.id] ? '✓ ПТВ' : '⚠ Без ПТВ'}
                         </span>
                       </div>
                     ))}
