@@ -21,7 +21,7 @@ export function distributePersonnel(
     const c = computeCrewComposition(vehicleType, capped);
     const lines = Math.max(1, Math.min(4, Math.floor(mainLines)));
     const atBranch = mainLaid ? Math.min(lines, Math.max(0, capped - 1)) : 0;
-    const maxNoz = Math.max(0, Math.min(8, 3 * lines, capped - 1 - atBranch));
+    const maxNoz = Math.max(0, Math.min(3 * lines, capped - 1 - atBranch));
     const nozzles = mainLaid
       ? Math.max(0, Math.min(overrideNozzles !== undefined ? overrideNozzles : maxNoz, maxNoz))
       : 0;

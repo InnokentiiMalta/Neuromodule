@@ -738,11 +738,16 @@ export default function App() {
       const trainDist = distributePersonnel('train', t.personnel, trainNozzles[t.id], !!fireTrainPTW[t.id], lines);
       const nozzlesCount = trainDist.nozzles;
 
-      const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
+      const perLine = new Array(lines).fill(0);
       let left = nozzlesCount;
-      for (let li = 0; li < lines && left > 0; li++) {
-        const take = Math.min(3, left);
-        left -= take;
+      for (let cap = 1; cap <= 3 && left > 0; cap++) {
+        for (let li = 0; li < lines && left > 0; li++) {
+          if (perLine[li] < cap) { perLine[li]++; left--; }
+        }
+      }
+      const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
+      for (let li = 0; li < lines; li++) {
+        const take = perLine[li];
         const lineNozzles: Array<{ x: number; y: number }> = [];
         for (let i = 0; i < take; i++) {
           const offset = take === 1 ? 0 : (i === 0 ? -15 : (i === 1 ? 0 : 15));
@@ -2395,7 +2400,7 @@ export default function App() {
                       if (!t) return null;
                       const lines = linesOf(t.id);
                       const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], true, lines);
-                      const maxNoz = Math.max(0, Math.min(8, 3 * lines, t.personnel - 1 - lines));
+                      const maxNoz = Math.max(0, Math.min(3 * lines, t.personnel - 1 - lines));
                       return (
                         <div className="mt-2 space-y-1">
                           <label className="text-[9px] text-gray-400 block">Магистральных линий (1–4):</label>
@@ -2865,11 +2870,16 @@ export default function App() {
                 const nozzlesCount = trainDist.nozzles;
 
                 // Распределяем ствольщиков по линиям, не более 3 на линию
-                const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
+                const perLine = new Array(lines).fill(0);
                 let left = nozzlesCount;
-                for (let li = 0; li < lines && left > 0; li++) {
-                  const take = Math.min(3, left);
-                  left -= take;
+                for (let cap = 1; cap <= 3 && left > 0; cap++) {
+                  for (let li = 0; li < lines && left > 0; li++) {
+                    if (perLine[li] < cap) { perLine[li]++; left--; }
+                  }
+                }
+                const nozzlesByLine: Array<Array<{ x: number; y: number }>> = [];
+                for (let li = 0; li < lines; li++) {
+                  const take = perLine[li];
                   const lineNozzles: Array<{ x: number; y: number }> = [];
                   for (let i = 0; i < take; i++) {
                     const offset = take === 1 ? 0 : (i === 0 ? -15 : (i === 1 ? 0 : 15));
