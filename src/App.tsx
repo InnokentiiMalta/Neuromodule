@@ -17,6 +17,7 @@ import { useLocalStorageState } from './hooks/useLocalStorageState';
 import { distributePersonnel } from './utils/personnel';
 import { computeCrewComposition, seededRandom } from './utils/crew';
 import { NOZZLE_TYPES, DEFAULT_NOZZLE_TYPE, nozzleTypeById, nozzleTooltip } from './utils/nozzleTypes';
+import { AC_TANK_TYPES, DEFAULT_AC_TANK, TRAIN_WATER_MIN_L, TRAIN_WATER_MAX_L, tankTypeById, fmtDur } from './utils/tankTypes';
 
 const PX_PER_M = 2;
 
@@ -559,8 +560,18 @@ export default function App() {
   const [trainBranchPos, setTrainBranchPos] = useLocalStorageState<Record<string, { x: number; y: number }>>('map_trainBranchPos', {});
   const [trainMainLines, setTrainMainLines] = useLocalStorageState<Record<string, number>>('map_trainMainLines', {});
   const [trainNozzles, setTrainNozzles] = useLocalStorageState<Record<string, number>>('map_trainNozzles', {});
+  const [unitTank, setUnitTank] = useLocalStorageState<Record<string, { typeId: string; water: number; foam: number }>>('map_unitTank', {});
   const [trainWarn, setTrainWarn] = useState<string | null>(null);
   const linesOf = (id: string) => Math.max(1, Math.min(4, trainMainLines[id] ?? 2));
+  const tankOf = (id: string, isTrain: boolean) => {
+    const s = unitTank[id];
+    if (s) return s;
+    if (isTrain) return { typeId: 'train', water: TRAIN_WATER_MIN_L, foam: 0 };
+    const t = tankTypeById(DEFAULT_AC_TANK);
+    return { typeId: t.id, water: t.water, foam: t.foam };
+  };
+  const setTank = (id: string, patch: Partial<{ typeId: string; water: number; foam: number }>) =>
+    setUnitTank(prev => ({ ...prev, [id]: { ...tankOf(id, fireTrains.some(t => t.id === id)), ...patch } }));
   const [predInitialParams, setPredInitialParams] = useLocalStorageState<any>('prediction_initialParams', DEFAULT_INITIAL_PARAMS);
   const [predCurrentActuals] = useLocalStorageState<{ stvols: number }>('prediction_currentActuals', { stvols: 0 });
   const totalStvols = predCurrentActuals?.stvols ?? 0;
@@ -836,6 +847,25 @@ export default function App() {
       totalFoam: rows.reduce((s, r) => s + r.foam, 0),
     };
   }, [selectionEntities, nozzleTypeMap, deployment, manualUnits, fireTrains]);
+
+  const enduranceByUnit = useMemo(() => {
+    const map: Record<string, { waterSec: number; foamSec: number; unlimited: boolean; water: number; foam: number }> = {};
+    const all = [...(deployment?.units || []), ...manualUnits];
+    const consider = (id: string, isTrain: boolean, qW: number, qF: number) => {
+      const u = all.find(x => x.id === id);
+      const unlimited = !isTrain && !!u && (manualUnits.some(m => m.id === id) ? !!(u as any).ptvDeployed : isSourceBound(u));
+      const tank = tankOf(id, isTrain);
+      map[id] = {
+        waterSec: unlimited ? Infinity : (qW > 0 ? tank.water / qW : Infinity),
+        foamSec: qF > 0 ? tank.foam / qF : Infinity,
+        unlimited, water: tank.water, foam: tank.foam,
+      };
+    };
+    for (const r of consumption.rows) consider(r.id, fireTrains.some(t => t.id === r.id), r.water, r.foam);
+    for (const u of all) if (!map[u.id]) consider(u.id, false, 0, 0);
+    for (const t of fireTrains) if (!map[t.id]) consider(t.id, true, 0, 0);
+    return map;
+  }, [consumption, unitTank, deployment, manualUnits, fireTrains, waterSources]);
 
   const deleteSelected = () => {
     const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
@@ -2347,9 +2377,33 @@ export default function App() {
                             </div>
                           );
                         })()}
-                      </div>
-                    );
-                  })()}
+                      {(() => {
+                        const tank = tankOf(unit.id, false);
+                        const e = enduranceByUnit[unit.id];
+                        return (
+                          <div className="mt-2 space-y-1">
+                            <label className="text-[9px] text-gray-400 block">Тип АЦ:</label>
+                            <select value={tank.typeId}
+                              onChange={ev => { const t = tankTypeById(ev.target.value); setTank(unit.id, { typeId: t.id, water: t.water, foam: t.foam }); }}
+                              className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600">
+                              {AC_TANK_TYPES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                            </select>
+                            <div className="flex gap-1">
+                              <label className="flex-1 text-[9px] text-gray-400">Вода, л
+                                <input type="number" min={0} value={tank.water} onChange={ev => setTank(unit.id, { water: Math.max(0, Number(ev.target.value) || 0) })} className="w-full px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600" /></label>
+                              <label className="flex-1 text-[9px] text-gray-400">ПО, л
+                                <input type="number" min={0} value={tank.foam} onChange={ev => setTank(unit.id, { foam: Math.max(0, Number(ev.target.value) || 0) })} className="w-full px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600" /></label>
+                            </div>
+                            <div className="text-[9px] mt-1">
+                              Вода: <span className={e?.unlimited ? 'text-emerald-300' : 'text-amber-300'}>{e?.unlimited ? '∞ (водоисточник)' : fmtDur(e?.waterSec ?? Infinity)}</span>
+                              {' · '}ПО: <span className="text-emerald-300">{fmtDur(e?.foamSec ?? Infinity)}</span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  );
+                })()}
                   {(() => {
                     const selectedManualUnit = manualUnits.find(u => u.id === selectedUnitId);
                     if (selectedManualUnit && !selectedManualUnit.ptvDeployed && selectedManualUnit.type !== 'aso') {
@@ -2455,6 +2509,23 @@ export default function App() {
                         </div>
                       );
                     })()}
+                  {(() => {
+                    const t = fireTrains.find(x => x.id === selectedFireTrainId);
+                    if (!t) return null;
+                    const tank = tankOf(t.id, true);
+                    const e = enduranceByUnit[t.id];
+                    return (
+                      <div className="mt-2 space-y-1">
+                        <label className="text-[9px] text-gray-400 block">Запас воды, м³ (100–200):</label>
+                        <input type="number" min={100} max={200} value={Math.round(tank.water / 1000)}
+                          onChange={ev => setTank(t.id, { water: Math.max(100, Math.min(200, Number(ev.target.value) || 100)) * 1000 })}
+                          className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600" />
+                        <label className="text-[9px] text-gray-400 block">ПО, л:</label>
+                        <input type="number" min={0} value={tank.foam} onChange={ev => setTank(t.id, { foam: Math.max(0, Number(ev.target.value) || 0) })} className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600" />
+                        <div className="text-[9px] mt-1">Вода: <span className="text-amber-300">{fmtDur(e?.waterSec ?? Infinity)}</span> · ПО: <span className="text-emerald-300">{fmtDur(e?.foamSec ?? Infinity)}</span></div>
+                      </div>
+                    );
+                  })()}
                   {(() => {
                     const isPTWDeployed = fireTrainPTW[selectedFireTrainId];
                     if (!isPTWDeployed && fireSource) {
@@ -2665,6 +2736,8 @@ export default function App() {
                                   <th className="text-right font-normal px-1 py-1">Ств.</th>
                                   <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Расход воды, л/с">Вода</th>
                                   <th className="text-right font-normal px-1.5 py-1 text-emerald-300/80" title="Расход пенообразователя, л/с">ПО</th>
+                                  <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Запас воды, мин">Вода, мин</th>
+                                  <th className="text-right font-normal px-1.5 py-1 text-emerald-300/80" title="Запас ПО, мин">ПО, мин</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -2673,7 +2746,9 @@ export default function App() {
                                     <td className="px-1.5 py-1 text-gray-300 truncate max-w-[90px]" title={r.name}>{r.name}</td>
                                     <td className="px-1 py-1 text-right text-gray-400">{r.count}</td>
                                     <td className="px-1 py-1 text-right text-sky-300">{fmtFlow(r.water)}</td>
-                                    <td className="px-1.5 py-1 text-right text-emerald-300">{r.foam > 0 ? fmtFlow(r.foam) : '—'}</td>
+                                    <td className="px-1 py-1 text-right text-emerald-300">{r.foam > 0 ? fmtFlow(r.foam) : '—'}</td>
+                                    <td className="px-1 py-1 text-right">{(() => { const e = enduranceByUnit[r.id]; return e?.unlimited ? <span className="text-emerald-300">∞</span> : <span className={isFinite(e?.waterSec ?? Infinity) ? 'text-amber-300' : 'text-gray-400'}>{fmtDur(e?.waterSec ?? Infinity)}</span>; })()}</td>
+                                    <td className="px-1.5 py-1 text-right text-emerald-300">{fmtDur(enduranceByUnit[r.id]?.foamSec ?? Infinity)}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -2682,7 +2757,9 @@ export default function App() {
                                   <td className="px-1.5 py-1 font-semibold text-gray-200">ИТОГО</td>
                                   <td className="px-1 py-1 text-right font-semibold text-gray-200">{consumption.totalCount}</td>
                                   <td className="px-1 py-1 text-right font-semibold text-sky-300">{fmtFlow(consumption.totalWater)}</td>
-                                  <td className="px-1.5 py-1 text-right font-semibold text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
+                                  <td className="px-1 py-1 text-right font-semibold text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
+                                  <td className="px-1 py-1 text-right font-semibold text-gray-200">—</td>
+                                  <td className="px-1.5 py-1 text-right font-semibold text-emerald-300">—</td>
                                 </tr>
                               </tfoot>
                             </table>
