@@ -572,6 +572,10 @@ export default function App() {
   };
   const setTank = (id: string, patch: Partial<{ typeId: string; water: number; foam: number }>) =>
     setUnitTank(prev => ({ ...prev, [id]: { ...tankOf(id, fireTrains.some(t => t.id === id)), ...patch } }));
+  const nearSource = (u: { x: number; y: number }) =>
+    waterSources.some(w => Math.hypot(u.x - w.x, u.y - w.y) <= 10 / metersPerUnit);
+  const onSourceOf = (u: { id: string; x: number; y: number }) =>
+    nearSource(u) && onSourceMap[u.id] !== false;
   const [predInitialParams, setPredInitialParams] = useLocalStorageState<any>('prediction_initialParams', DEFAULT_INITIAL_PARAMS);
   const [predCurrentActuals] = useLocalStorageState<{ stvols: number }>('prediction_currentActuals', { stvols: 0 });
   const totalStvols = predCurrentActuals?.stvols ?? 0;
@@ -600,6 +604,7 @@ export default function App() {
   const [scale, setScale] = useLocalStorageState<number>('map_scale', 1);
   const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
   const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit_v2', METERS_PER_UNIT);
+  const [onSourceMap, setOnSourceMap] = useLocalStorageState<Record<string, boolean>>('map_onSource', {});
   const [mapPxWidth, setMapPxWidth] = useState(0);
   const [placementVariant, setPlacementVariant] = useState(0);
   const [placementDelta, setPlacementDelta] = useState(0);
@@ -853,7 +858,7 @@ export default function App() {
     const all = [...(deployment?.units || []), ...manualUnits];
     const consider = (id: string, isTrain: boolean, qW: number, qF: number) => {
       const u = all.find(x => x.id === id);
-      const unlimited = !isTrain && !!u && (manualUnits.some(m => m.id === id) ? !!(u as any).ptvDeployed : isSourceBound(u));
+      const unlimited = !isTrain && !!u && onSourceOf(u);
       const tank = tankOf(id, isTrain);
       map[id] = {
         waterSec: unlimited ? Infinity : (qW > 0 ? tank.water / qW : Infinity),
@@ -865,7 +870,7 @@ export default function App() {
     for (const u of all) if (!map[u.id]) consider(u.id, false, 0, 0);
     for (const t of fireTrains) if (!map[t.id]) consider(t.id, true, 0, 0);
     return map;
-  }, [consumption, unitTank, deployment, manualUnits, fireTrains, waterSources]);
+  }, [consumption, unitTank, deployment, manualUnits, fireTrains, waterSources, onSourceMap, metersPerUnit]);
 
   const deleteSelected = () => {
     const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
@@ -2388,6 +2393,14 @@ export default function App() {
                               className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600">
                               {AC_TANK_TYPES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                             </select>
+                            <label className={`flex items-center gap-1 text-[9px] ${nearSource(unit) ? 'text-gray-300' : 'text-gray-500'}`}>
+                              <input type="checkbox" checked={onSourceOf(unit)} disabled={!nearSource(unit)}
+                                onChange={ev => setOnSourceMap(prev => ({ ...prev, [unit.id]: ev.target.checked }))} />
+                              Установлена на водоисточник
+                            </label>
+                            {!nearSource(unit) && (
+                              <div className="text-[9px] text-gray-500">Нет водоисточника в радиусе 10 м — питание от бака.</div>
+                            )}
                             <div className="flex gap-1">
                               <label className="flex-1 text-[9px] text-gray-400">Вода, л
                                 <input type="number" min={0} value={tank.water} onChange={ev => setTank(unit.id, { water: Math.max(0, Number(ev.target.value) || 0) })} className="w-full px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600" /></label>
