@@ -605,6 +605,9 @@ export default function App() {
   const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
   const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit_v2', METERS_PER_UNIT);
   const [onSourceMap, setOnSourceMap] = useLocalStorageState<Record<string, boolean>>('map_onSource', {});
+  const [supplyOpen, setSupplyOpen] = useState(false);
+  const [leftPanelWidth, setLeftPanelWidth] = useLocalStorageState<number>('ui_leftPanelWidth', 260);
+  const [panelResizing, setPanelResizing] = useState(false);
   const [mapPxWidth, setMapPxWidth] = useState(0);
   const [placementVariant, setPlacementVariant] = useState(0);
   const [placementDelta, setPlacementDelta] = useState(0);
@@ -614,6 +617,61 @@ export default function App() {
   const [panStart, setPanStart] = useState<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const [rulerPoints, setRulerPoints] = useState<Array<{ x: number; y: number }>>([]);
   const svgRef = useRef<SVGSVGElement>(null);
+
+  useEffect(() => {
+    if (!supplyOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSupplyOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [supplyOpen]);
+
+  useEffect(() => {
+    if (!panelResizing) return;
+    const move = (e: MouseEvent) => setLeftPanelWidth(Math.max(220, Math.min(680, e.clientX)));
+    const up = () => setPanelResizing(false);
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('blur', up);
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    return () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('blur', up);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+    };
+  }, [panelResizing]);
+
+  const downloadTextFile = (name: string, mime: string, content: string) => {
+    const url = URL.createObjectURL(new Blob([content], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const supplyStamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const csvNum = (v: number) => String(Number(v.toFixed(2))).replace('.', ',');
+  const supplyTable = () => [
+    ['Единица', 'Стволов', 'Типы стволов', 'Расход воды, л/с', 'Расход ПО, л/с', 'Запас воды, л', 'Запас ПО, л', 'Вода, мин', 'ПО, мин', 'Питание'],
+    ...supplyReport.map(r => [
+      r.name, String(r.nozzleCount), r.nozzleSummary,
+      csvNum(r.waterFlow), csvNum(r.foamFlow), String(r.tankWater), String(r.tankFoam),
+      isFinite(r.waterSec) ? csvNum(r.waterSec / 60) : 'не ограничено',
+      isFinite(r.foamSec) ? csvNum(r.foamSec / 60) : 'не расходуется',
+      r.unlimited ? 'водоисточник' : 'бак',
+    ]),
+  ];
+  const exportSupplyCsv = () =>
+    downloadTextFile(`водоснабжение_${supplyStamp()}.csv`, 'text/csv;charset=utf-8',
+      '\uFEFF' + supplyTable().map(row => row.map(c => `"${c.replace(/"/g, '""')}"`).join(';')).join('\r\n'));
+  const exportSupplyJson = () =>
+    downloadTextFile(`водоснабжение_${supplyStamp()}.json`, 'application/json;charset=utf-8',
+      JSON.stringify({ created: new Date().toISOString(), units: supplyReport }, null, 2));
+  const copySupplyTsv = () =>
+    navigator.clipboard?.writeText(supplyTable().map(r => r.join('\t')).join('\n'));
 
   useEffect(() => {
     const el = svgRef.current;
@@ -871,6 +929,35 @@ export default function App() {
     for (const t of fireTrains) if (!map[t.id]) consider(t.id, true, 0, 0);
     return map;
   }, [consumption, unitTank, deployment, manualUnits, fireTrains, waterSources, onSourceMap, metersPerUnit]);
+
+  const supplyReport = useMemo(() => {
+    const counters = new Map<string, number>();
+    const typesByOwner = new Map<string, string[]>();
+    for (const e of selectionEntities) {
+      if (e.kind !== 'nozzle' || !e.ownerId) continue;
+      const idx = counters.get(e.ownerId) ?? 0;
+      counters.set(e.ownerId, idx + 1);
+      const arr = typesByOwner.get(e.ownerId) ?? [];
+      arr.push(nozzleTypeOf(e.ownerId, idx).name);
+      typesByOwner.set(e.ownerId, arr);
+    }
+    const summarize = (names: string[]) => {
+      const m = new Map<string, number>();
+      for (const n of names) m.set(n, (m.get(n) ?? 0) + 1);
+      return Array.from(m.entries()).map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(', ');
+    };
+    return consumption.rows.map(r => {
+      const e = enduranceByUnit[r.id];
+      return {
+        id: r.id, name: r.name, isTrain: fireTrains.some(t => t.id === r.id),
+        nozzleCount: r.count, nozzleSummary: summarize(typesByOwner.get(r.id) ?? []),
+        waterFlow: r.water, foamFlow: r.foam,
+        tankWater: e?.water ?? 0, tankFoam: e?.foam ?? 0,
+        waterSec: e?.waterSec ?? Infinity, foamSec: e?.foamSec ?? Infinity,
+        unlimited: !!e?.unlimited,
+      };
+    });
+  }, [consumption, enduranceByUnit, selectionEntities, nozzleTypeMap, fireTrains]);
 
   const deleteSelected = () => {
     const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
@@ -2049,7 +2136,7 @@ export default function App() {
       </header>
 
       <div className="flex flex-1 overflow-hidden">
-        <aside className="w-[270px] bg-gray-800/95 border-r border-gray-700 flex flex-col overflow-hidden flex-shrink-0">
+        <aside style={{ width: leftPanelWidth }} className="bg-gray-800/95 border-r border-gray-700 flex flex-col overflow-hidden relative shrink-0">
           <div className="p-3 overflow-y-auto flex-1 space-y-3 min-h-0">
             <div>
               <h3 className="text-[10px] font-semibold text-gray-400 uppercase mb-1.5">Инструменты</h3>
@@ -2736,7 +2823,13 @@ export default function App() {
                       </div>
                     ))}
                     <div className="mt-2 pt-2 border-t border-gray-700/60">
-                      <div className="text-[10px] font-semibold text-gray-300 mb-1">💧 Фактический расход</div>
+                      <div className="flex items-center justify-between mb-1">
+                        <div className="text-[10px] font-semibold text-gray-300">💧 Фактический расход</div>
+                        <button onClick={() => setSupplyOpen(true)}
+                          className="text-[9px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors">
+                          🔍 Показать крупнее
+                        </button>
+                      </div>
                       {consumption.totalCount === 0 ? (
                         <div className="text-[9px] text-gray-500 italic">Стволы не поданы — расход отсутствует.</div>
                       ) : (
@@ -2790,6 +2883,17 @@ export default function App() {
                 <p className="text-[9px] text-gray-400">{deployment?.strategy ?? ''}</p>
               </div>
           </div>
+          <div
+            role="separator" aria-orientation="vertical" tabIndex={0}
+            title="Потяните, чтобы изменить ширину панели. Двойной клик — сброс."
+            onMouseDown={e => { e.preventDefault(); setPanelResizing(true); }}
+            onDoubleClick={() => setLeftPanelWidth(260)}
+            onKeyDown={e => {
+              if (e.key === 'ArrowLeft') setLeftPanelWidth(w => Math.max(220, w - 10));
+              if (e.key === 'ArrowRight') setLeftPanelWidth(w => Math.min(680, w + 10));
+            }}
+            className={`absolute top-0 right-0 h-full w-1.5 cursor-col-resize z-30 transition-colors ${panelResizing ? 'bg-sky-400/70' : 'bg-slate-600/40 hover:bg-sky-400/50'}`}
+          />
         </aside>
 
         <main className="flex-1 p-2 flex flex-col overflow-hidden">
@@ -3988,6 +4092,81 @@ export default function App() {
               </div>
             </div>
             <button onClick={() => setShowHelp(false)} className="mt-4 w-full py-2 bg-gray-700 rounded-lg text-sm">Понятно</button>
+          </div>
+        </div>
+      )}
+      {supplyOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          onClick={() => setSupplyOpen(false)}>
+          <div className="w-[94vw] max-w-6xl max-h-[88vh] flex flex-col rounded-xl border border-sky-500/30 bg-slate-900/95 shadow-2xl shadow-sky-950/50"
+            onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-700/70 bg-gradient-to-r from-sky-950/80 to-slate-900/80 rounded-t-xl">
+              <div>
+                <div className="text-base font-semibold text-sky-200">💧 Водоснабжение и ресурс подачи</div>
+                <div className="text-xs text-slate-400">Расход по типам стволов, запасы и время до исчерпания. Вода — критический ресурс.</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button onClick={exportSupplyCsv} className="text-xs px-2.5 py-1.5 rounded border border-emerald-500/40 bg-emerald-900/30 text-emerald-300 hover:bg-emerald-800/50">⬇ CSV</button>
+                <button onClick={exportSupplyJson} className="text-xs px-2.5 py-1.5 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50">⬇ JSON</button>
+                <button onClick={copySupplyTsv} className="text-xs px-2.5 py-1.5 rounded border border-slate-500/40 bg-slate-800/60 text-slate-300 hover:bg-slate-700/60">⧉ Копировать</button>
+                <button autoFocus onClick={() => setSupplyOpen(false)} className="text-sm px-2.5 py-1.5 rounded border border-red-500/40 bg-red-900/30 text-red-300 hover:bg-red-800/50">✕</button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto [scrollbar-width:thin] [scrollbar-color:rgba(56,189,248,.55)_rgba(15,23,42,.7)] [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-900/70 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-sky-500/50 [&::-webkit-scrollbar-thumb:hover]:bg-sky-400/80">
+              {supplyReport.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">Стволы не поданы — расход отсутствует.</div>
+              ) : (
+                <table className="w-full text-sm tabular-nums">
+                  <thead className="sticky top-0 bg-slate-800/95 backdrop-blur-sm text-slate-300">
+                    <tr>
+                      <th className="text-left font-medium px-3 py-2">Единица</th>
+                      <th className="text-right font-medium px-2 py-2">Ств.</th>
+                      <th className="text-left font-medium px-3 py-2">Типы стволов</th>
+                      <th className="text-right font-medium px-2 py-2 text-sky-300/90">Вода, л/с</th>
+                      <th className="text-right font-medium px-2 py-2 text-emerald-300/90">ПО, л/с</th>
+                      <th className="text-right font-medium px-2 py-2">Запас воды, л</th>
+                      <th className="text-right font-medium px-2 py-2">Запас ПО, л</th>
+                      <th className="text-right font-medium px-2 py-2 text-sky-300/90">Вода, мин</th>
+                      <th className="text-right font-medium px-3 py-2 text-emerald-300/90">ПО, мин</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supplyReport.map(r => (
+                      <tr key={r.id} className="border-t border-slate-700/50 hover:bg-slate-800/40">
+                        <td className="px-3 py-2 text-slate-200">{r.name}{r.isTrain && <span className="ml-1 text-xs text-red-300">поезд</span>}</td>
+                        <td className="px-2 py-2 text-right text-slate-400">{r.nozzleCount}</td>
+                        <td className="px-3 py-2 text-slate-300">{r.nozzleSummary || '—'}</td>
+                        <td className="px-2 py-2 text-right text-sky-300">{fmtFlow(r.waterFlow)}</td>
+                        <td className="px-2 py-2 text-right text-emerald-300">{r.foamFlow > 0 ? fmtFlow(r.foamFlow) : '—'}</td>
+                        <td className="px-2 py-2 text-right text-slate-300">{r.unlimited ? '∞' : r.tankWater}</td>
+                        <td className="px-2 py-2 text-right text-slate-300">{r.tankFoam}</td>
+                        <td className="px-2 py-2 text-right">
+                          {r.unlimited
+                            ? <span className="text-emerald-300">∞ водоисточник</span>
+                            : <span className={!isFinite(r.waterSec) ? 'text-slate-500' : r.waterSec < 300 ? 'text-red-300 font-semibold' : 'text-amber-300'}>{fmtDur(r.waterSec)}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right text-emerald-300">{fmtDur(r.foamSec)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="sticky bottom-0 bg-slate-800/95 backdrop-blur-sm border-t border-slate-600">
+                    <tr className="font-semibold">
+                      <td className="px-3 py-2 text-slate-100">ИТОГО</td>
+                      <td className="px-2 py-2 text-right text-slate-100">{consumption.totalCount}</td>
+                      <td className="px-3 py-2"></td>
+                      <td className="px-2 py-2 text-right text-sky-300">{fmtFlow(consumption.totalWater)}</td>
+                      <td className="px-2 py-2 text-right text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
+                      <td className="px-2 py-2 text-right text-slate-400" colSpan={2}>вода ≈ {fmtFlow(consumption.totalWater * 0.06)} м³/мин</td>
+                      <td className="px-2 py-2"></td>
+                      <td className="px-3 py-2"></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              )}
+            </div>
+            <div className="px-4 py-2 border-t border-slate-700/70 text-xs text-slate-400 rounded-b-xl">
+              Красным — воды менее 5 мин: АЦ без заправки не функциональна. Esc или клик вне окна — закрыть.
+            </div>
           </div>
         </div>
       )}
