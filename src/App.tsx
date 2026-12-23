@@ -516,6 +516,21 @@ const METERS_PER_UNIT = 0.5;
 
 const fmtFlow = (v: number) => Number(v.toFixed(2)).toString();
 
+function SectionHeader({ title, collapsed, onToggle, right }: {
+  title: string; collapsed: boolean; onToggle: () => void; right?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-1">
+      <button type="button" onClick={onToggle} aria-expanded={!collapsed}
+        className="flex-1 flex items-center gap-1.5 text-left group min-w-0">
+        <span className={`text-[8px] text-sky-400/70 transition-transform duration-200 ${collapsed ? '' : 'rotate-90'}`}>▶</span>
+        <span className="text-[10px] font-semibold text-gray-300 group-hover:text-white transition-colors truncate">{title}</span>
+      </button>
+      {right}
+    </div>
+  );
+}
+
 export default function App() {
   const [wagons, setWagons] = useLocalStorageState<Wagon[]>('map_wagons', generateDefaultWagons());
   const [fireSource, setFireSource] = useLocalStorageState<FireSource | null>('map_fireSource', null);
@@ -605,6 +620,9 @@ export default function App() {
   const [northAngle, setNorthAngle] = useLocalStorageState<number>('map_northAngle', 0);
   const [metersPerUnit, setMetersPerUnit] = useLocalStorageState<number>('map_metersPerUnit_v2', METERS_PER_UNIT);
   const [onSourceMap, setOnSourceMap] = useLocalStorageState<Record<string, boolean>>('map_onSource', {});
+  const [uiCollapsed, setUiCollapsed] = useLocalStorageState<Record<string, boolean>>('ui_collapsed', {});
+  const isCollapsed = (k: string) => uiCollapsed[k] ?? (k === 'supply');
+  const toggleSection = (k: string) => setUiCollapsed(prev => ({ ...prev, [k]: !isCollapsed(k) }));
   const [supplyOpen, setSupplyOpen] = useState(false);
   const [leftPanelWidth, setLeftPanelWidth] = useLocalStorageState<number>('ui_leftPanelWidth', 260);
   const [panelResizing, setPanelResizing] = useState(false);
@@ -2137,46 +2155,35 @@ export default function App() {
 
       <div className="flex flex-1 overflow-hidden">
         <aside style={{ width: leftPanelWidth }} className="bg-gray-800/95 border-r border-gray-700 flex flex-col overflow-hidden relative shrink-0">
-          <div className="p-3 overflow-y-auto flex-1 space-y-3 min-h-0">
+          <div className="p-3 overflow-y-auto flex-1 space-y-3 min-h-0 [scrollbar-width:thin] [scrollbar-color:rgba(56,189,248,.5)_rgba(15,23,42,.6)] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-900/60 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-sky-500/45 [&::-webkit-scrollbar-thumb:hover]:bg-sky-400/80">
             <div>
-              <h3 className="text-[10px] font-semibold text-gray-400 uppercase mb-1.5">Инструменты</h3>
-              <div className="grid grid-cols-2 gap-1">
-                <button onClick={() => setToolMode(toolMode === 'fire' ? 'none' : 'fire')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'fire' ? 'bg-orange-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>🔥 Очаг</button>
-                <button onClick={() => setToolMode(toolMode === 'obstacle' ? 'none' : 'obstacle')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'obstacle' ? 'bg-yellow-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>🧱 Препятствия</button>
-                <button onClick={() => setToolMode(toolMode === 'water' ? 'none' : 'water')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'water' ? 'bg-cyan-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>💧 Водоисточник</button>
-                <button onClick={() => setToolMode(toolMode === 'select' ? 'none' : 'select')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'select' ? 'bg-blue-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>✋ Перемещение</button>
-                <button onClick={() => setToolMode(toolMode === 'selection' ? 'none' : 'selection')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'selection' ? 'bg-purple-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>⬚ Выделение области</button>
-                <button onClick={() => { setToolMode(toolMode === 'ruler' ? 'none' : 'ruler'); setRulerPoints([]); }} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'ruler' ? 'bg-pink-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>📏 Линейка</button>
-                {toolMode === 'ruler' && rulerPoints.length > 0 && (
-                  <button onClick={() => setRulerPoints([])} className="px-2 py-1.5 rounded text-[11px] font-medium bg-pink-700 hover:bg-pink-600">🗑 Сброс</button>
-                )}
-                <button onClick={() => setToolMode('none')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'none' ? 'bg-green-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>👁 Просмотр</button>
-              </div>
-            </div>
+              <SectionHeader title="🧰 Инструменты" collapsed={isCollapsed('tools')} onToggle={() => toggleSection('tools')} />
+              {!isCollapsed('tools') && (
+                <>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button onClick={() => setToolMode(toolMode === 'fire' ? 'none' : 'fire')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'fire' ? 'bg-orange-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>🔥 Очаг</button>
+                    <button onClick={() => setToolMode(toolMode === 'obstacle' ? 'none' : 'obstacle')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'obstacle' ? 'bg-yellow-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>🧱 Препятствия</button>
+                    <button onClick={() => setToolMode(toolMode === 'water' ? 'none' : 'water')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'water' ? 'bg-cyan-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>💧 Водоисточник</button>
+                    <button onClick={() => setToolMode(toolMode === 'select' ? 'none' : 'select')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'select' ? 'bg-blue-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>✋ Перемещение</button>
+                    <button onClick={() => setToolMode(toolMode === 'selection' ? 'none' : 'selection')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'selection' ? 'bg-purple-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>⬚ Выделение области</button>
+                    <button onClick={() => { setToolMode(toolMode === 'ruler' ? 'none' : 'ruler'); setRulerPoints([]); }} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'ruler' ? 'bg-pink-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>📏 Линейка</button>
+                    {toolMode === 'ruler' && rulerPoints.length > 0 && (
+                      <button onClick={() => setRulerPoints([])} className="px-2 py-1.5 rounded text-[11px] font-medium bg-pink-700 hover:bg-pink-600">🗑 Сброс</button>
+                    )}
+                    <button onClick={() => setToolMode('none')} className={`px-2 py-1.5 rounded text-[11px] font-medium ${toolMode === 'none' ? 'bg-green-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>👁 Просмотр</button>
+                  </div>
 
-            <div className="p-2 bg-gray-700/50 rounded-lg">
-              <label className="text-[10px] text-gray-400 block mb-1">Масштаб: {Math.round(scale * 100)}%</label>
-              <input
-                type="range"
-                min="0.3"
-                max="3"
-                step="0.1"
-                value={scale}
-                onChange={(e) => setScale(parseFloat(e.target.value))}
-                className="w-full h-2 bg-gray-600 rounded-lg appearance-none cursor-pointer"
-              />
-              <div className="flex justify-between text-[9px] text-gray-500 mt-1">
-                <span>50%</span>
-                <span>100%</span>
-                <span>200%</span>
-              </div>
-              <button
-                onClick={() => { setScale(1); setPanOffset({ x: 0, y: 0 }); }}
-                className="w-full mt-2 px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-[10px] font-medium"
-              >
-                🔄 Сбросить вид
-              </button>
-            </div>
+                  <div className="mt-2 pt-2 border-t border-gray-700/60">
+                    <div className="text-[9px] text-gray-400 mb-1">Тип поезда</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(Object.keys(WAGON_TYPE_INFO) as WagonType[]).map(type => (
+                        <button key={type} onClick={() => changeAllWagonsType(type)} className="px-1.5 py-1 rounded text-[10px] font-medium flex items-center gap-1 bg-gray-700/80 hover:bg-gray-600">
+                          <span className="text-xs">{WAGON_TYPE_INFO[type].icon}</span>
+                          <span>{WAGON_TYPE_INFO[type].label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
             {toolMode === 'fire' && (
               <div className="p-2.5 bg-orange-900/20 rounded-lg border border-orange-500/30">
@@ -2234,37 +2241,10 @@ export default function App() {
                 <p className="text-[9px] text-cyan-300/70 italic mt-2">👆 Кликните на карту для размещения (макс. 4)</p>
               </div>
             )}
-
-            {waterSources.length > 0 && toolMode !== 'water' && (
-              <div className="p-2 bg-cyan-900/20 rounded-lg border border-cyan-500/30">
-                <div className="flex items-center justify-between mb-1">
-                  <h3 className="text-[10px] font-semibold text-cyan-400">💧 Водоисточники ({waterSources.length}/4)</h3>
-                  <button onClick={() => setWaterSources([])} className="text-[9px] text-cyan-400 hover:text-cyan-300">Очистить все</button>
-                </div>
-                <div className="space-y-1">
-                  {waterSources.map(ws => (
-                    <div key={ws.id} className="flex items-center justify-between text-[9px] text-gray-300">
-                      <span>{ws.type === 'pond' ? '🏊' : '🌊'} {ws.label}</span>
-                      <button onClick={() => setWaterSources(prev => prev.filter(w => w.id !== ws.id))} className="text-red-400 hover:text-red-300">✕</button>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[9px] text-gray-400 mt-1">Техника размещается со стороны ближайшего водоисточника</p>
-              </div>
-            )}
-
-            <div>
-              <h3 className="text-[10px] font-semibold text-gray-400 uppercase mb-1.5">Тип поезда</h3>
-              <div className="grid grid-cols-2 gap-1">
-                {(Object.keys(WAGON_TYPE_INFO) as WagonType[]).map(type => (
-                  <button key={type} onClick={() => changeAllWagonsType(type)} className="px-1.5 py-1 rounded text-[10px] font-medium flex items-center gap-1 bg-gray-700/80 hover:bg-gray-600">
-                    <span className="text-xs">{WAGON_TYPE_INFO[type].icon}</span>
-                    <span>{WAGON_TYPE_INFO[type].label}</span>
-                  </button>
-                ))}
-              </div>
+                </>
+              )}
             </div>
-
+            
             {selectedWagonId && (
               <div className="p-2.5 bg-purple-900/20 rounded-lg border border-purple-500/30">
                 <div className="flex items-center justify-between mb-1.5">
@@ -2667,6 +2647,24 @@ export default function App() {
               </div>
             )}
 
+            {waterSources.length > 0 && toolMode !== 'water' && (
+              <div className="p-2 bg-cyan-900/20 rounded-lg border border-cyan-500/30">
+                <div className="flex items-center justify-between mb-1">
+                  <h3 className="text-[10px] font-semibold text-cyan-400">💧 Водоисточники ({waterSources.length}/4)</h3>
+                  <button onClick={() => setWaterSources([])} className="text-[9px] text-cyan-400 hover:text-cyan-300">Очистить все</button>
+                </div>
+                <div className="space-y-1">
+                  {waterSources.map(ws => (
+                    <div key={ws.id} className="flex items-center justify-between text-[9px] text-gray-300">
+                      <span>{ws.type === 'pond' ? '🏊' : '🌊'} {ws.label}</span>
+                      <button onClick={() => setWaterSources(prev => prev.filter(w => w.id !== ws.id))} className="text-red-400 hover:text-red-300">✕</button>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] text-gray-400 mt-1">Техника размещается со стороны ближайшего водоисточника</p>
+              </div>
+            )}
+
             {!deployment && manualUnits.length > 0 && (
               <div className="p-2.5 bg-blue-900/20 rounded-lg border border-blue-500/30">
                 <h3 className="text-[11px] font-semibold text-blue-400 mb-1.5">📌 Добавленная техника</h3>
@@ -2823,58 +2821,64 @@ export default function App() {
                       </div>
                     ))}
                     <div className="mt-2 pt-2 border-t border-gray-700/60">
-                      <div className="flex items-center justify-between mb-1">
-                        <div className="text-[10px] font-semibold text-gray-300">💧 Фактический расход</div>
-                        <button onClick={() => setSupplyOpen(true)}
-                          className="text-[9px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors">
-                          🔍 Показать крупнее
-                        </button>
-                      </div>
-                      {consumption.totalCount === 0 ? (
-                        <div className="text-[9px] text-gray-500 italic">Стволы не поданы — расход отсутствует.</div>
-                      ) : (
-                        <>
-                          <div className="max-h-40 overflow-y-auto rounded border border-gray-700/60 [scrollbar-width:thin] [scrollbar-color:rgba(56,189,248,.5)_rgba(15,23,42,.6)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-slate-900/60 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-sky-400/50 [&::-webkit-scrollbar-thumb:hover]:bg-sky-300/80">
-                            <table className="w-full text-[9px] tabular-nums">
-                              <thead className="sticky top-0 bg-gray-800/95 backdrop-blur-sm">
-                                <tr className="text-gray-400">
-                                  <th className="text-left font-normal px-1.5 py-1">Единица</th>
-                                  <th className="text-right font-normal px-1 py-1">Ств.</th>
-                                  <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Расход воды, л/с">Вода</th>
-                                  <th className="text-right font-normal px-1.5 py-1 text-emerald-300/80" title="Расход пенообразователя, л/с">ПО</th>
-                                  <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Запас воды, мин">Вода, мин</th>
-                                  <th className="text-right font-normal px-1.5 py-1 text-emerald-300/80" title="Запас ПО, мин">ПО, мин</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {consumption.rows.map(r => (
-                                  <tr key={r.id} className="border-t border-gray-700/40">
-                                    <td className="px-1.5 py-1 text-gray-300 truncate max-w-[90px]" title={r.name}>{r.name}</td>
-                                    <td className="px-1 py-1 text-right text-gray-400">{r.count}</td>
-                                    <td className="px-1 py-1 text-right text-sky-300">{fmtFlow(r.water)}</td>
-                                    <td className="px-1 py-1 text-right text-emerald-300">{r.foam > 0 ? fmtFlow(r.foam) : '—'}</td>
-                                    <td className="px-1 py-1 text-right">{(() => { const e = enduranceByUnit[r.id]; return e?.unlimited ? <span className="text-emerald-300">∞</span> : <span className={isFinite(e?.waterSec ?? Infinity) ? 'text-amber-300' : 'text-gray-400'}>{fmtDur(e?.waterSec ?? Infinity)}</span>; })()}</td>
-                                    <td className="px-1.5 py-1 text-right text-emerald-300">{fmtDur(enduranceByUnit[r.id]?.foamSec ?? Infinity)}</td>
+                      <SectionHeader
+                        title="💧 Фактический расход"
+                        collapsed={isCollapsed('supply')}
+                        onToggle={() => toggleSection('supply')}
+                        right={
+                          <button onClick={e => { e.stopPropagation(); setSupplyOpen(true); }}
+                            className="shrink-0 text-[9px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors">
+                            🔍 Крупнее
+                          </button>
+                        }
+                      />
+                      {!isCollapsed('supply') && (
+                        consumption.totalCount === 0 ? (
+                          <div className="text-[9px] text-gray-500 italic">Стволы не поданы — расход отсутствует.</div>
+                        ) : (
+                          <>
+                            <div className="rounded border border-gray-700/60">
+                              <table className="w-full text-[9px] tabular-nums">
+                                <thead className="bg-gray-800/95 backdrop-blur-sm">
+                                  <tr className="text-gray-400">
+                                    <th className="text-left font-normal px-1 py-1">Единица</th>
+                                    <th className="text-right font-normal px-0.5 py-1">Ств.</th>
+                                    <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Расход воды, л/с">Вода</th>
+                                    <th className="text-right font-normal px-0.5 py-1 text-emerald-300/80" title="Расход пенообразователя, л/с">ПО</th>
+                                    <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Запас воды, мин">Вода, мин</th>
+                                    <th className="text-right font-normal px-0.5 py-1 text-emerald-300/80" title="Запас ПО, мин">ПО, мин</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                              <tfoot className="sticky bottom-0 bg-gray-800/95 backdrop-blur-sm">
-                                <tr className="border-t border-gray-600">
-                                  <td className="px-1.5 py-1 font-semibold text-gray-200">ИТОГО</td>
-                                  <td className="px-1 py-1 text-right font-semibold text-gray-200">{consumption.totalCount}</td>
-                                  <td className="px-1 py-1 text-right font-semibold text-sky-300">{fmtFlow(consumption.totalWater)}</td>
-                                  <td className="px-1 py-1 text-right font-semibold text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
-                                  <td className="px-1 py-1 text-right font-semibold text-gray-200">—</td>
-                                  <td className="px-1.5 py-1 text-right font-semibold text-emerald-300">—</td>
-                                </tr>
-                              </tfoot>
-                            </table>
-                          </div>
-                          <div className="text-[9px] text-gray-500 mt-1">
-                            л/с · вода ≈ <span className="text-sky-300/80">{fmtFlow(consumption.totalWater * 0.06)} м³/мин</span>
-                            {consumption.totalFoam > 0 && <> · ПО ≈ <span className="text-emerald-300/80">{fmtFlow(consumption.totalFoam * 0.06)} м³/мин</span></>}
-                          </div>
-                        </>
+                                </thead>
+                                <tbody>
+                                  {consumption.rows.map(r => (
+                                    <tr key={r.id} className="border-t border-gray-700/40">
+                                      <td className="px-1 py-1 text-gray-300 truncate max-w-[90px]" title={r.name}>{r.name}</td>
+                                      <td className="px-0.5 py-1 text-right text-gray-400">{r.count}</td>
+                                      <td className="px-1 py-1 text-right text-sky-300">{fmtFlow(r.water)}</td>
+                                      <td className="px-0.5 py-1 text-right text-emerald-300">{r.foam > 0 ? fmtFlow(r.foam) : '—'}</td>
+                                      <td className="px-1 py-1 text-right">{(() => { const e = enduranceByUnit[r.id]; return e?.unlimited ? <span className="text-emerald-300">∞</span> : <span className={isFinite(e?.waterSec ?? Infinity) ? 'text-amber-300' : 'text-gray-400'}>{fmtDur(e?.waterSec ?? Infinity)}</span>; })()}</td>
+                                      <td className="px-0.5 py-1 text-right text-emerald-300">{fmtDur(enduranceByUnit[r.id]?.foamSec ?? Infinity)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                                <tfoot className="bg-gray-800/95 backdrop-blur-sm">
+                                  <tr className="border-t border-gray-600">
+                                    <td className="px-1 py-1 font-semibold text-gray-200">ИТОГО</td>
+                                    <td className="px-0.5 py-1 text-right font-semibold text-gray-200">{consumption.totalCount}</td>
+                                    <td className="px-1 py-1 text-right font-semibold text-sky-300">{fmtFlow(consumption.totalWater)}</td>
+                                    <td className="px-0.5 py-1 text-right font-semibold text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
+                                    <td className="px-1 py-1 text-right font-semibold text-gray-200">—</td>
+                                    <td className="px-0.5 py-1 text-right font-semibold text-emerald-300">—</td>
+                                  </tr>
+                                </tfoot>
+                              </table>
+                            </div>
+                            <div className="text-[9px] text-gray-500 mt-1">
+                              л/с · вода ≈ <span className="text-sky-300/80">{fmtFlow(consumption.totalWater * 0.06)} м³/мин</span>
+                              {consumption.totalFoam > 0 && <> · ПО ≈ <span className="text-emerald-300/80">{fmtFlow(consumption.totalFoam * 0.06)} м³/мин</span></>}
+                            </div>
+                          </>
+                        )
                       )}
                     </div>
                   </div>
@@ -3939,14 +3943,30 @@ export default function App() {
                 <MapCompass angle={northAngle} onChange={setNorthAngle} />
               </div>
             </div>
-            <div className="pointer-events-none absolute bottom-3 left-3 z-20">
-              <MapScaleBar
-                scale={scale}
-                svgWidthPx={mapPxWidth}
-                metersPerUnit={metersPerUnit}
-                onMetersPerUnitChange={setMetersPerUnit}
-                defaultMetersPerUnit={METERS_PER_UNIT}
-              />
+            <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-end gap-2">
+              <div className="pointer-events-none">
+                <MapScaleBar
+                  scale={scale}
+                  svgWidthPx={mapPxWidth}
+                  metersPerUnit={metersPerUnit}
+                  onMetersPerUnitChange={setMetersPerUnit}
+                  defaultMetersPerUnit={METERS_PER_UNIT}
+                />
+              </div>
+              <div className="pointer-events-auto flex items-center gap-2 px-2 py-1 rounded-md border border-slate-600/40 bg-slate-900/60 backdrop-blur-sm opacity-60 hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <span className="text-[9px] tabular-nums text-slate-300 w-9 text-right">{Math.round(scale * 100)}%</span>
+                <input type="range" min={50} max={200} step={1} value={Math.round(scale * 100)}
+                  onChange={e => setScale(Number(e.target.value) / 100)}
+                  title="Масштаб карты"
+                  className="w-24 h-1 cursor-pointer [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-slate-600/60 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:mt-[-3px] [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-sky-400 [&::-webkit-slider-thumb:hover]:bg-sky-300 [&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-slate-600/60 [&::-moz-range-thumb]:h-2.5 [&::-moz-range-thumb]:w-2.5 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-sky-400" />
+                <button onClick={() => setScale(1)}
+                  className="text-[9px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors whitespace-nowrap">
+                  Сбросить масштаб
+                </button>
+                <button onClick={() => { setScale(1); setPanOffset({ x: 0, y: 0 }); setNorthAngle(0); }}
+                  title="Сбросить вид: панорама, масштаб, север"
+                  className="text-[10px] px-1 py-0.5 rounded border border-slate-500/40 bg-slate-800/60 text-slate-300 hover:bg-slate-700/60 transition-colors">⟲</button>
+              </div>
             </div>
 
             {placingUnit && (
