@@ -2554,6 +2554,19 @@ export default function App() {
                               Вода: <span className={e?.unlimited ? 'text-emerald-300' : 'text-amber-300'}>{e?.unlimited ? '∞ (водоисточник)' : fmtDur(e?.waterSec ?? Infinity)}</span>
                               {' · '}ПО: <span className="text-emerald-300">{fmtDur(e?.foamSec ?? Infinity)}</span>
                             </div>
+                          {(() => {
+                            const d = distributePersonnel(unit.type, unit.personnel, unit.nozzles ?? 0, isMainLaid(unit.id));
+                            return (
+                              <div className="mt-2 p-1.5 bg-gray-700/30 rounded border border-gray-600/30 text-[9px]">
+                                <div className="text-gray-400 mb-0.5">Состав экипажа:</div>
+                                <div className="flex justify-between text-gray-300"><span>Ствольщиков:</span><span className="text-sky-300">{d.nozzles}</span></div>
+                                <div className="flex justify-between text-gray-300"><span>На разветвлении:</span><span className="text-sky-300">{d.atBranch}</span></div>
+                                <div className="flex justify-between text-gray-300"><span>Водитель:</span><span className="text-sky-300">{d.atVehicle}</span></div>
+                                <div className="flex justify-between text-gray-300"><span>Свободных:</span><span className="text-sky-300">{d.free}</span></div>
+                                <div className="flex justify-between text-gray-200 font-semibold mt-0.5 pt-0.5 border-t border-gray-600/30"><span>Итого:</span><span>{d.nozzles + d.atBranch + d.atVehicle + d.free}</span></div>
+                              </div>
+                            );
+                          })()}
                           </div>
                         );
                       })()}
@@ -2679,9 +2692,23 @@ export default function App() {
                         <label className="text-[9px] text-gray-400 block">ПО, л:</label>
                         <input type="number" min={0} value={tank.foam} onChange={ev => setTank(t.id, { foam: Math.max(0, Number(ev.target.value) || 0) })} className="w-full px-2 py-1 bg-gray-700 rounded text-[10px] border border-gray-600" />
                         <div className="text-[9px] mt-1">Вода: <span className="text-amber-300">{fmtDur(e?.waterSec ?? Infinity)}</span> · ПО: <span className="text-emerald-300">{fmtDur(e?.foamSec ?? Infinity)}</span></div>
+                      {(() => {
+                        const d = distributePersonnel('train', t.personnel, trainNozzles[t.id], !!fireTrainPTW[t.id], linesOf(t.id));
+                        return (
+                          <div className="mt-2 p-1.5 bg-gray-700/30 rounded border border-gray-600/30 text-[9px]">
+                            <div className="text-gray-400 mb-0.5">Состав экипажа:</div>
+                            <div className="flex justify-between text-gray-300"><span>Ствольщиков:</span><span className="text-sky-300">{d.nozzles}</span></div>
+                            <div className="flex justify-between text-gray-300"><span>На разветвлении:</span><span className="text-sky-300">{d.atBranch}</span></div>
+                            <div className="flex justify-between text-gray-300"><span>Водитель:</span><span className="text-sky-300">{d.atVehicle}</span></div>
+                            <div className="flex justify-between text-gray-300"><span>Свободных:</span><span className="text-sky-300">{d.free}</span></div>
+                            <div className="flex justify-between text-gray-200 font-semibold mt-0.5 pt-0.5 border-t border-gray-600/30"><span>Итого:</span><span>{d.nozzles + d.atBranch + d.atVehicle + d.free}</span></div>
+                          </div>
+                        );
+                      })()}
                       </div>
                     );
-                  })()}
+                  })()
+                  }
                   {(() => {
                     const isPTWDeployed = fireTrainPTW[selectedFireTrainId];
                     if (!isPTWDeployed && fireSource) {
@@ -2837,7 +2864,7 @@ export default function App() {
                         </span>
                       </div>
                     ))}
-                    <div className="mt-2 pt-2 border-t border-gray-700/60">
+                    <div className="mt-2 pt-2 border-t border-gray-700/60" hidden>
                       <div className="flex justify-end mb-1">
                         <button onClick={() => setSupplyOpen(true)}
                           title="Вывести подробную таблицу по водоснабжению на пожаре"
@@ -2905,6 +2932,70 @@ export default function App() {
 
                 <p className="text-[9px] text-gray-400">{deployment?.strategy ?? ''}</p>
               </div>
+          </div>
+
+          <div className="shrink-0 border-t border-gray-700/60 bg-gray-800/95 p-2 space-y-1">
+            <div className="flex justify-end mb-1">
+              <button onClick={() => setSupplyOpen(true)}
+                title="Вывести подробную таблицу по водоснабжению на пожаре"
+                className="text-[10px] px-2 py-1 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors">
+                🔍 Подробнее (таблица)
+              </button>
+            </div>
+            <SectionHeader
+              title="💧 Фактический расход"
+              collapsed={isCollapsed('supply')}
+              onToggle={() => toggleSection('supply')}
+              hint="РАЗВЕРНУТЬ/СВЕРНУТЬ"
+            />
+            {!isCollapsed('supply') && (
+              consumption.totalCount === 0 ? (
+                <div className="text-[9px] text-gray-500 italic">Стволы не поданы — расход отсутствует.</div>
+              ) : (
+                <>
+                  <div className="rounded border border-gray-700/60">
+                    <table className="w-full text-[9px] tabular-nums">
+                      <thead className="bg-gray-800/95 backdrop-blur-sm">
+                        <tr className="text-gray-400">
+                          <th className="text-left font-normal px-1 py-1">Единица</th>
+                          <th className="text-right font-normal px-0.5 py-1">Ств.</th>
+                          <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Расход воды, л/с">Вода</th>
+                          <th className="text-right font-normal px-0.5 py-1 text-emerald-300/80" title="Расход пенообразователя, л/с">ПО</th>
+                          <th className="text-right font-normal px-1 py-1 text-sky-300/80" title="Запас воды, мин">Вода, мин</th>
+                          <th className="text-right font-normal px-0.5 py-1 text-emerald-300/80" title="Запас ПО, мин">ПО, мин</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {consumption.rows.map(r => (
+                          <tr key={r.id} className="border-t border-gray-700/40">
+                            <td className="px-1 py-1 text-gray-300 truncate max-w-[90px]" title={r.name}>{r.name}</td>
+                            <td className="px-0.5 py-1 text-right text-gray-400">{r.count}</td>
+                            <td className="px-1 py-1 text-right text-sky-300">{fmtFlow(r.water)}</td>
+                            <td className="px-0.5 py-1 text-right text-emerald-300">{r.foam > 0 ? fmtFlow(r.foam) : '—'}</td>
+                            <td className="px-1 py-1 text-right">{(() => { const e = enduranceByUnit[r.id]; return e?.unlimited ? <span className="text-emerald-300">∞</span> : <span className={isFinite(e?.waterSec ?? Infinity) ? 'text-amber-300' : 'text-gray-400'}>{fmtDur(e?.waterSec ?? Infinity)}</span>; })()}</td>
+                            <td className="px-0.5 py-1 text-right text-emerald-300">{fmtDur(enduranceByUnit[r.id]?.foamSec ?? Infinity)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="bg-gray-800/95 backdrop-blur-sm">
+                        <tr className="border-t border-gray-600">
+                          <td className="px-1 py-1 font-semibold text-gray-200">ИТОГО</td>
+                          <td className="px-0.5 py-1 text-right font-semibold text-gray-200">{consumption.totalCount}</td>
+                          <td className="px-1 py-1 text-right font-semibold text-sky-300">{fmtFlow(consumption.totalWater)}</td>
+                          <td className="px-0.5 py-1 text-right font-semibold text-emerald-300">{consumption.totalFoam > 0 ? fmtFlow(consumption.totalFoam) : '—'}</td>
+                          <td className="px-1 py-1 text-right font-semibold text-gray-200">—</td>
+                          <td className="px-0.5 py-1 text-right font-semibold text-emerald-300">—</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <div className="text-[9px] text-gray-500 mt-1">
+                    л/с · вода ≈ <span className="text-sky-300/80">{fmtFlow(consumption.totalWater * 0.06)} м³/мин</span>
+                    {consumption.totalFoam > 0 && <> · ПО ≈ <span className="text-emerald-300/80">{fmtFlow(consumption.totalFoam * 0.06)} м³/мин</span></>}
+                  </div>
+                </>
+              )
+            )}
           </div>
           <div
             role="separator" aria-orientation="vertical" tabIndex={0}
