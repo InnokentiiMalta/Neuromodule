@@ -3952,12 +3952,18 @@ export default function App() {
                       return <rect key={`sel-train-${e.id}`} x={x0} y={y0} width={x1 - x0} height={y1 - y0}
                         fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4,2" />;
                     })}
-                    {mine.filter(e => e.kind === 'person').map(e => (
-                      <circle key={`sel-person-${e.key}`} cx={e.x} cy={e.y} r="9"
-                        fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="3,2" opacity="0.9">
-                        <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
-                      </circle>
-                    ))}
+                    {mine.filter(e => e.kind === 'person').map(e => {
+                      const isDriver = e.label === 'Водитель';
+                      const isNozzle = e.label === 'Ствольщик';
+                      const cxOffset = isDriver ? -2 : 0;
+                      const cyOffset = (isDriver || isNozzle) ? 2 : 0;
+                      return (
+                        <circle key={`sel-person-${e.key}`} cx={e.x + cxOffset} cy={e.y + cyOffset} r="9"
+                          fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="3,2" opacity="0.9">
+                          <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
+                        </circle>
+                      );
+                    })}
                   </g>
                 );
               })()}
