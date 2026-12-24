@@ -877,7 +877,7 @@ export default function App() {
       if (fireTrainPTW[t.id]) {
         branches.forEach((b, bi) => {
           push('branch', `${t.id}-branch-${bi}`, b.x, b.y, 'РТ-80', t.id);
-          if (trainDist.atBranch > bi) {
+          if (perLine[bi] > 0) {
             push('person', `${t.id}-branch-${bi}`, b.x, b.y - 12, 'Разветвленщик', t.id);
           }
         });
@@ -3258,7 +3258,7 @@ export default function App() {
 
                     {branches.map((b, bi) => {
                       const lineNozzles = nozzlesByLine[bi] ?? [];
-                      const hasBranchPerson = trainDist.atBranch > bi;
+                      const hasBranchPerson = perLine[bi] > 0;
                       return (
                         <g key={`train-branch-person-${bi}`}>
                           {lineNozzles.map((nozzle, nidx) => (
@@ -3942,12 +3942,6 @@ export default function App() {
                   e.ownerId === owner || ((e.kind === 'unit' || e.kind === 'train') && e.id === owner));
                 return (
                   <g style={{ pointerEvents: 'none' }}>
-                    {mine.filter(e => e.kind === 'unit').map(e => {
-                      const u = [...(deployment?.units || []), ...manualUnits].find(x => x.id === e.id);
-                      const w = (u?.type === 'asa' ? 55 : 44) + 6;
-                      return <rect key={`sel-unit-${e.id}`} x={e.x - 3} y={e.y - 3} width={w} height={26}
-                        fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4,2" />;
-                    })}
                     {mine.filter(e => e.kind === 'train').map(e => {
                       const t = fireTrains.find(x => x.id === e.id);
                       if (!t || t.wagons.length === 0) return null;
