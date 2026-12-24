@@ -673,9 +673,9 @@ export default function App() {
   const supplyStamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const csvNum = (v: number) => String(Number(v.toFixed(2))).replace('.', ',');
   const supplyTable = () => [
-    ['Единица', 'Стволов', 'Типы стволов', 'Расход воды, л/с', 'Расход ПО, л/с', 'Запас воды, л', 'Запас ПО, л', 'Вода, мин', 'ПО, мин', 'Питание'],
+    ['Единица', 'Подразделение', 'Стволов', 'Типы стволов', 'Расход воды, л/с', 'Расход ПО, л/с', 'Запас воды, л', 'Запас ПО, л', 'Вода, мин', 'ПО, мин', 'Питание'],
     ...supplyReport.map(r => [
-      r.name, String(r.nozzleCount), r.nozzleSummary,
+      r.name, r.sub || '—', String(r.nozzleCount), r.nozzleSummary,
       csvNum(r.waterFlow), csvNum(r.foamFlow), String(r.tankWater), String(r.tankFoam),
       isFinite(r.waterSec) ? csvNum(r.waterSec / 60) : 'не ограничено',
       isFinite(r.foamSec) ? csvNum(r.foamSec / 60) : 'не расходуется',
@@ -966,8 +966,12 @@ export default function App() {
     };
     return consumption.rows.map(r => {
       const e = enduranceByUnit[r.id];
+      const isTrain = fireTrains.some(t => t.id === r.id);
+      const u = !isTrain ? [...(deployment?.units || []), ...manualUnits].find(x => x.id === r.id) : undefined;
+      const sub = u ? String((u as any)?.division ?? '').trim() : '';
       return {
-        id: r.id, name: r.name, isTrain: fireTrains.some(t => t.id === r.id),
+        id: r.id, name: r.name, isTrain,
+        sub,
         nozzleCount: r.count, nozzleSummary: summarize(typesByOwner.get(r.id) ?? []),
         waterFlow: r.water, foamFlow: r.foam,
         tankWater: e?.water ?? 0, tankFoam: e?.foam ?? 0,
@@ -975,7 +979,7 @@ export default function App() {
         unlimited: !!e?.unlimited,
       };
     });
-  }, [consumption, enduranceByUnit, selectionEntities, nozzleTypeMap, fireTrains]);
+  }, [consumption, enduranceByUnit, selectionEntities, nozzleTypeMap, fireTrains, deployment, manualUnits]);
 
   const deleteSelected = () => {
     const sel = selectionEntities.filter(e => selectedKeys.includes(e.key));
@@ -2800,13 +2804,17 @@ export default function App() {
                   <div className="space-y-0.5 max-h-32 overflow-y-auto">
                     {deployment?.units?.map((unit, idx) => (
                       <div key={unit.id} className="text-[8px] text-gray-400 flex justify-between">
-                        <span>{idx + 1}. {unit.name}</span>
+                        <span>{idx + 1}. {unit.name}{(unit as any)?.division ? (
+                          <span className="ml-1 text-gray-500">· {(unit as any).division}</span>
+                        ) : null}</span>
                         <span className="text-gray-500">{unit.role}</span>
                       </div>
                     ))}
                     {manualUnits.map((unit, idx) => (
                       <div key={unit.id} className="text-[8px] text-blue-300 flex justify-between">
-                        <span>{(deployment?.units?.length ?? 0) + idx + 1}. {unit.name}</span>
+                        <span>{(deployment?.units?.length ?? 0) + idx + 1}. {unit.name}{(unit as any)?.division ? (
+                          <span className="ml-1 text-gray-500">· {(unit as any).division}</span>
+                        ) : null}</span>
                         <span className={unit.ptvDeployed ? "text-blue-400" : "text-gray-500"}>
                           {unit.role === 'Рекомендовано ML' ? 'Рекомендация' : unit.role === 'Фактические силы' ? 'Факт' : 'Вручную'}
                         </span>
@@ -3944,15 +3952,6 @@ export default function App() {
               </div>
             </div>
             <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-end gap-2">
-              <div className="pointer-events-none">
-                <MapScaleBar
-                  scale={scale}
-                  svgWidthPx={mapPxWidth}
-                  metersPerUnit={metersPerUnit}
-                  onMetersPerUnitChange={setMetersPerUnit}
-                  defaultMetersPerUnit={METERS_PER_UNIT}
-                />
-              </div>
               <div className="pointer-events-auto flex items-center gap-2 px-2 py-1 rounded-md border border-slate-600/40 bg-slate-900/60 backdrop-blur-sm opacity-60 hover:opacity-100 focus-within:opacity-100 transition-opacity">
                 <span className="text-[9px] tabular-nums text-slate-300 w-9 text-right">{Math.round(scale * 100)}%</span>
                 <input type="range" min={50} max={200} step={1} value={Math.round(scale * 100)}
@@ -3966,6 +3965,15 @@ export default function App() {
                 <button onClick={() => { setScale(1); setPanOffset({ x: 0, y: 0 }); setNorthAngle(0); }}
                   title="Сбросить вид: панорама, масштаб, север"
                   className="text-[10px] px-1 py-0.5 rounded border border-slate-500/40 bg-slate-800/60 text-slate-300 hover:bg-slate-700/60 transition-colors">⟲</button>
+              </div>
+              <div className="pointer-events-none">
+                <MapScaleBar
+                  scale={scale}
+                  svgWidthPx={mapPxWidth}
+                  metersPerUnit={metersPerUnit}
+                  onMetersPerUnitChange={setMetersPerUnit}
+                  defaultMetersPerUnit={METERS_PER_UNIT}
+                />
               </div>
             </div>
 
@@ -4140,6 +4148,7 @@ export default function App() {
                   <thead className="sticky top-0 bg-slate-800/95 backdrop-blur-sm text-slate-300">
                     <tr>
                       <th className="text-left font-medium px-3 py-2">Единица</th>
+                      <th className="text-left font-medium px-3 py-2">Подразделение</th>
                       <th className="text-right font-medium px-2 py-2">Ств.</th>
                       <th className="text-left font-medium px-3 py-2">Типы стволов</th>
                       <th className="text-right font-medium px-2 py-2 text-sky-300/90">Вода, л/с</th>
@@ -4154,6 +4163,7 @@ export default function App() {
                     {supplyReport.map(r => (
                       <tr key={r.id} className="border-t border-slate-700/50 hover:bg-slate-800/40">
                         <td className="px-3 py-2 text-slate-200">{r.name}{r.isTrain && <span className="ml-1 text-xs text-red-300">поезд</span>}</td>
+                        <td className="px-3 py-2 text-slate-400">{r.sub || '—'}</td>
                         <td className="px-2 py-2 text-right text-slate-400">{r.nozzleCount}</td>
                         <td className="px-3 py-2 text-slate-300">{r.nozzleSummary || '—'}</td>
                         <td className="px-2 py-2 text-right text-sky-300">{fmtFlow(r.waterFlow)}</td>
@@ -4172,6 +4182,7 @@ export default function App() {
                   <tfoot className="sticky bottom-0 bg-slate-800/95 backdrop-blur-sm border-t border-slate-600">
                     <tr className="font-semibold">
                       <td className="px-3 py-2 text-slate-100">ИТОГО</td>
+                      <td className="px-3 py-2"></td>
                       <td className="px-2 py-2 text-right text-slate-100">{consumption.totalCount}</td>
                       <td className="px-3 py-2"></td>
                       <td className="px-2 py-2 text-right text-sky-300">{fmtFlow(consumption.totalWater)}</td>
