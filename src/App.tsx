@@ -2266,6 +2266,69 @@ export default function App() {
               </div>
             )}
 
+            {fireSource && (
+              <div className="p-2 bg-red-900/20 rounded-lg border border-red-500/30">
+                <h3 className="text-[10px] font-semibold text-red-400 mb-1">🔥 Очаг: {fireWagonLabel}</h3>
+                <div className="text-[10px] text-gray-300 space-y-0.5">
+                  <p>Интенсивность: {fireSource.intensity === 'low' ? 'Слабая' : fireSource.intensity === 'medium' ? 'Средняя' : 'Сильная'}</p>
+                  <p>Тип: {fireSource.type === 'wagon_body' ? 'Корпус' : fireSource.type === 'tank' ? 'Цистерна' : fireSource.type === 'undercarriage' ? 'Ходовая' : 'Груз'}</p>
+                </div>
+              </div>
+            )}
+
+            {waterSources.length > 0 && toolMode !== 'water' && (
+              <div className="p-2 bg-cyan-900/20 rounded-lg border border-cyan-500/30">
+                <div className="flex items-center justify-between mb-1">
+                  <h3 className="text-[10px] font-semibold text-cyan-400">💧 Водоисточники ({waterSources.length}/4)</h3>
+                  <button onClick={() => setWaterSources([])} className="text-[9px] text-cyan-400 hover:text-cyan-300">Очистить все</button>
+                </div>
+                <div className="space-y-1">
+                  {waterSources.map(ws => (
+                    <div key={ws.id} className="flex items-center justify-between text-[9px] text-gray-300">
+                      <span>{ws.type === 'pond' ? '🏊' : '🌊'} {ws.label}</span>
+                      <button onClick={() => setWaterSources(prev => prev.filter(w => w.id !== ws.id))} className="text-red-400 hover:text-red-300">✕</button>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] text-gray-400 mt-1">Техника размещается со стороны ближайшего водоисточника</p>
+              </div>
+            )}
+
+            {!deployment && manualUnits.length > 0 && (
+              <div className="p-2.5 bg-blue-900/20 rounded-lg border border-blue-500/30">
+                <h3 className="text-[11px] font-semibold text-blue-400 mb-1.5">📌 Добавленная техника</h3>
+                <div className="space-y-1">
+                  {manualUnits.map(unit => {
+                    const isHi = unit.id === highlightedUnitId;
+                    return (
+                      <div
+                        key={unit.id}
+                        ref={el => { unitRowRefs.current[unit.id] = el; }}
+                        onClick={() => {
+                          setSelectedNozzle(null);
+                          setSelectedFreePerson(null);
+                          setSelectedFireTrainId(null);
+                          setSelectedWagonId(null);
+                          setSelectedUnitId(unit.id);
+                        }}
+                        className={`flex items-center justify-between rounded px-2 py-1 cursor-pointer border transition-colors ${isHi ? 'bg-cyan-600/30 border-cyan-400/70' : 'bg-gray-700/60 border-transparent hover:bg-gray-600/70'}`}
+                      >
+                        <span className={`text-[10px] ${isHi ? 'text-cyan-100 font-semibold' : 'text-gray-300'}`}>{unit.name}</span>
+                        {unit.type === 'aux' ? (
+                          <span className="text-amber-300 text-[9px]">👷 вспом.</span>
+                        ) : (
+                          <span className={`text-[9px] ${unit.ptvDeployed ? 'text-green-400' : 'text-yellow-400'}`}>
+                            {unit.ptvDeployed ? '✓ ПТВ' : '⚠ Без ПТВ'}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-[9px] text-gray-400 mt-2 italic">Выберите машину для расстановки ПТВ</p>
+              </div>
+            )}
+
             {selectedUnitId && (
               <div className="p-2.5 bg-cyan-900/20 rounded-lg border border-cyan-500/30">
                 <div className="flex items-center justify-between mb-1.5">
@@ -2285,7 +2348,7 @@ export default function App() {
                     <label className="text-[9px] text-gray-400 block mb-0.5">Тип техники:</label>
                     <div className="grid grid-cols-2 gap-1">
                       {(['ac', 'asa', 'aso', 'aux'] as const).map(type => (
-                        <button key={type} onClick={() => changeUnitType(selectedUnitId, type)} className={`px-1.5 py-1 rounded text-[9px] font-medium ${[...(deployment?.units || []), ...manualUnits].find(u => u.id === selectedUnitId)?.type === type ? 'bg-cyan-600' : 'bg-gray-700 hover:bg-gray-600'}`}>
+                        <button key={type} onClick={() => changeUnitType(selectedUnitId, type)} className={`px-1.5 py-1 rounded text-[9px] font-medium ${[...(deployment?.units || []), ...manualUnits].find(u => u.id === selectedUnitId)?.type === type ? 'bg-cyan-600' : 'bg-gray-700/80 hover:bg-gray-600'}`}>
                           {type === 'asa' ? 'АСА' : type === 'aso' ? 'АСО' : type === 'aux' ? 'Вспом.' : 'АЦ'}
                         </button>
                       ))}
@@ -2502,7 +2565,7 @@ export default function App() {
                 </div>
               </div>
             )}
-
+            
             {selectedFireTrainId && fireTrains.some(t => t.id === selectedFireTrainId) && (
               <div className="p-2.5 bg-red-900/20 rounded-lg border border-red-500/30">
                 <div className="flex items-center justify-between mb-1.5">
@@ -2640,70 +2703,7 @@ export default function App() {
                 </div>
               </div>
             )}
-
-            {fireSource && (
-              <div className="p-2 bg-red-900/20 rounded-lg border border-red-500/30">
-                <h3 className="text-[10px] font-semibold text-red-400 mb-1">🔥 Очаг: {fireWagonLabel}</h3>
-                <div className="text-[10px] text-gray-300 space-y-0.5">
-                  <p>Интенсивность: {fireSource.intensity === 'low' ? 'Слабая' : fireSource.intensity === 'medium' ? 'Средняя' : 'Сильная'}</p>
-                  <p>Тип: {fireSource.type === 'wagon_body' ? 'Корпус' : fireSource.type === 'tank' ? 'Цистерна' : fireSource.type === 'undercarriage' ? 'Ходовая' : 'Груз'}</p>
-                </div>
-              </div>
-            )}
-
-            {waterSources.length > 0 && toolMode !== 'water' && (
-              <div className="p-2 bg-cyan-900/20 rounded-lg border border-cyan-500/30">
-                <div className="flex items-center justify-between mb-1">
-                  <h3 className="text-[10px] font-semibold text-cyan-400">💧 Водоисточники ({waterSources.length}/4)</h3>
-                  <button onClick={() => setWaterSources([])} className="text-[9px] text-cyan-400 hover:text-cyan-300">Очистить все</button>
-                </div>
-                <div className="space-y-1">
-                  {waterSources.map(ws => (
-                    <div key={ws.id} className="flex items-center justify-between text-[9px] text-gray-300">
-                      <span>{ws.type === 'pond' ? '🏊' : '🌊'} {ws.label}</span>
-                      <button onClick={() => setWaterSources(prev => prev.filter(w => w.id !== ws.id))} className="text-red-400 hover:text-red-300">✕</button>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[9px] text-gray-400 mt-1">Техника размещается со стороны ближайшего водоисточника</p>
-              </div>
-            )}
-
-            {!deployment && manualUnits.length > 0 && (
-              <div className="p-2.5 bg-blue-900/20 rounded-lg border border-blue-500/30">
-                <h3 className="text-[11px] font-semibold text-blue-400 mb-1.5">📌 Добавленная техника</h3>
-                <div className="space-y-1">
-                  {manualUnits.map(unit => {
-                    const isHi = unit.id === highlightedUnitId;
-                    return (
-                      <div
-                        key={unit.id}
-                        ref={el => { unitRowRefs.current[unit.id] = el; }}
-                        onClick={() => {
-                          setSelectedNozzle(null);
-                          setSelectedFreePerson(null);
-                          setSelectedFireTrainId(null);
-                          setSelectedWagonId(null);
-                          setSelectedUnitId(unit.id);
-                        }}
-                        className={`flex items-center justify-between rounded px-2 py-1 cursor-pointer border transition-colors ${isHi ? 'bg-cyan-600/30 border-cyan-400/70' : 'bg-gray-700/60 border-transparent hover:bg-gray-600/70'}`}
-                      >
-                        <span className={`text-[10px] ${isHi ? 'text-cyan-100 font-semibold' : 'text-gray-300'}`}>{unit.name}</span>
-                        {unit.type === 'aux' ? (
-                          <span className="text-amber-300 text-[9px]">👷 вспом.</span>
-                        ) : (
-                          <span className={`text-[9px] ${unit.ptvDeployed ? 'text-green-400' : 'text-yellow-400'}`}>
-                            {unit.ptvDeployed ? '✓ ПТВ' : '⚠ Без ПТВ'}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <p className="text-[9px] text-gray-400 mt-2 italic">Выберите машину для расстановки ПТВ</p>
-              </div>
-            )}
-
+            
               <div className="p-2.5 bg-green-900/20 rounded-lg border border-green-500/30">
                 <h3 className="text-[11px] font-semibold text-green-400 mb-1.5">✅ Расстановка</h3>
                 <div className="grid grid-cols-3 gap-1 mb-2">
@@ -3832,6 +3832,24 @@ export default function App() {
                   )}
                 </g>
               )}
+
+              {(() => {
+                const owner = selectedUnitId ?? selectedFireTrainId;
+                if (!owner) return null;
+                return freePersonsPositions
+                  .filter(p => p.unitId === owner)
+                  .map(p => (
+                    <circle
+                      key={`free-link-${p.unitId}-${p.freeIdx}`}
+                      cx={p.x} cy={p.y} r="9"
+                      fill="none" stroke="#38bdf8" strokeWidth="1.2"
+                      strokeDasharray="3,2" opacity="0.9"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
+                    </circle>
+                  ));
+              })()}
 
               {freePersonsPositions.map((pos, idx) => {
                 const isAux = (pos as any).kind === 'aux';
