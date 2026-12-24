@@ -516,12 +516,12 @@ const METERS_PER_UNIT = 0.5;
 
 const fmtFlow = (v: number) => Number(v.toFixed(2)).toString();
 
-function SectionHeader({ title, collapsed, onToggle, right }: {
-  title: string; collapsed: boolean; onToggle: () => void; right?: React.ReactNode;
+function SectionHeader({ title, collapsed, onToggle, right, hint }: {
+  title: string; collapsed: boolean; onToggle: () => void; right?: React.ReactNode; hint?: string;
 }) {
   return (
     <div className="flex items-center justify-between gap-1">
-      <button type="button" onClick={onToggle} aria-expanded={!collapsed}
+      <button type="button" onClick={onToggle} aria-expanded={!collapsed} title={hint}
         className="flex-1 flex items-center gap-1.5 text-left group min-w-0">
         <span className={`text-[8px] text-sky-400/70 transition-transform duration-200 ${collapsed ? '' : 'rotate-90'}`}>▶</span>
         <span className="text-[10px] font-semibold text-gray-300 group-hover:text-white transition-colors truncate">{title}</span>
@@ -669,6 +669,15 @@ export default function App() {
     a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const focusFromSupply = (id: string, isTrain: boolean) => {
+    setSelectedNozzle(null);
+    setSelectedFreePerson(null);
+    setSelectedWagonId(null);
+    if (isTrain) { setSelectedUnitId(null); setSelectedFireTrainId(id); }
+    else { setSelectedFireTrainId(null); setSelectedUnitId(id); }
+    setSupplyOpen(false);
+    requestAnimationFrame(() => unitRowRefs.current[id]?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   };
   const supplyStamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const csvNum = (v: number) => String(Number(v.toFixed(2))).replace('.', ',');
@@ -2829,16 +2838,18 @@ export default function App() {
                       </div>
                     ))}
                     <div className="mt-2 pt-2 border-t border-gray-700/60">
+                      <div className="flex justify-end mb-1">
+                        <button onClick={() => setSupplyOpen(true)}
+                          title="Вывести подробную таблицу по водоснабжению на пожаре"
+                          className="text-[10px] px-2 py-1 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors">
+                          🔍 Подробнее (таблица)
+                        </button>
+                      </div>
                       <SectionHeader
                         title="💧 Фактический расход"
                         collapsed={isCollapsed('supply')}
                         onToggle={() => toggleSection('supply')}
-                        right={
-                          <button onClick={e => { e.stopPropagation(); setSupplyOpen(true); }}
-                            className="shrink-0 text-[9px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-900/30 text-sky-300 hover:bg-sky-800/50 transition-colors">
-                            🔍 Крупнее
-                          </button>
-                        }
+                        hint="РАЗВЕРНУТЫ/СВЕРНУТЫ"
                       />
                       {!isCollapsed('supply') && (
                         consumption.totalCount === 0 ? (
@@ -3836,19 +3847,34 @@ export default function App() {
               {(() => {
                 const owner = selectedUnitId ?? selectedFireTrainId;
                 if (!owner) return null;
-                return freePersonsPositions
-                  .filter(p => p.unitId === owner)
-                  .map(p => (
-                    <circle
-                      key={`free-link-${p.unitId}-${p.freeIdx}`}
-                      cx={p.x} cy={p.y} r="9"
-                      fill="none" stroke="#38bdf8" strokeWidth="1.2"
-                      strokeDasharray="3,2" opacity="0.9"
-                      style={{ pointerEvents: 'none' }}
-                    >
-                      <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
-                    </circle>
-                  ));
+                const mine = selectionEntities.filter(e =>
+                  e.ownerId === owner || ((e.kind === 'unit' || e.kind === 'train') && e.id === owner));
+                return (
+                  <g style={{ pointerEvents: 'none' }}>
+                    {mine.filter(e => e.kind === 'unit').map(e => {
+                      const u = [...(deployment?.units || []), ...manualUnits].find(x => x.id === e.id);
+                      const w = (u?.type === 'asa' ? 55 : 44) + 6;
+                      return <rect key={`sel-unit-${e.id}`} x={e.x - 3} y={e.y - 3} width={w} height={26}
+                        fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4,2" />;
+                    })}
+                    {mine.filter(e => e.kind === 'train').map(e => {
+                      const t = fireTrains.find(x => x.id === e.id);
+                      if (!t || t.wagons.length === 0) return null;
+                      const x0 = Math.min(...t.wagons.map(w => w.x)) - 4;
+                      const x1 = Math.max(...t.wagons.map(w => w.x + w.width)) + 4;
+                      const y0 = Math.min(...t.wagons.map(w => w.y)) - 4;
+                      const y1 = Math.max(...t.wagons.map(w => w.y + w.height)) + 4;
+                      return <rect key={`sel-train-${e.id}`} x={x0} y={y0} width={x1 - x0} height={y1 - y0}
+                        fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4,2" />;
+                    })}
+                    {mine.filter(e => e.kind === 'person').map(e => (
+                      <circle key={`sel-person-${e.key}`} cx={e.x} cy={e.y} r="9"
+                        fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="3,2" opacity="0.9">
+                        <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
+                      </circle>
+                    ))}
+                  </g>
+                );
               })()}
 
               {freePersonsPositions.map((pos, idx) => {
@@ -4179,7 +4205,10 @@ export default function App() {
                   </thead>
                   <tbody>
                     {supplyReport.map(r => (
-                      <tr key={r.id} className="border-t border-slate-700/50 hover:bg-slate-800/40">
+                      <tr key={r.id} onClick={() => focusFromSupply(r.id, r.isTrain)}
+                        role="button" tabIndex={0}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); focusFromSupply(r.id, r.isTrain); } }}
+                        className="border-t border-slate-700/50 hover:bg-slate-800/40 cursor-pointer focus:bg-slate-800/40 focus:outline-none">
                         <td className="px-3 py-2 text-slate-200">{r.name}{r.isTrain && <span className="ml-1 text-xs text-red-300">поезд</span>}</td>
                         <td className="px-3 py-2 text-slate-400">{r.sub || '—'}</td>
                         <td className="px-2 py-2 text-right text-slate-400">{r.nozzleCount}</td>
