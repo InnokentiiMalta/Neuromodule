@@ -20,11 +20,12 @@ export function distributePersonnel(
     const capped = Math.min(N, 20);
     const c = computeCrewComposition(vehicleType, capped);
     const lines = Math.max(1, Math.min(4, Math.floor(mainLines)));
-    const atBranch = mainLaid ? Math.min(lines, Math.max(0, capped - 1)) : 0;
-    const maxNoz = Math.max(0, Math.min(3 * lines, capped - 1 - atBranch));
+    const atBranchCap = mainLaid ? Math.min(lines, Math.max(0, capped - 1)) : 0;
+    const maxNoz = Math.max(0, Math.min(3 * lines, capped - 1 - atBranchCap));
     const nozzles = mainLaid
       ? Math.max(0, Math.min(overrideNozzles !== undefined ? overrideNozzles : maxNoz, maxNoz))
       : 0;
+    const atBranch = Math.min(lines, nozzles, Math.max(0, capped - 1));
     const atVehicle = c.driver;
     const free = Math.max(0, capped - atVehicle - atBranch - nozzles);
     return { nozzles, atVehicle, atBranch, free };
@@ -32,13 +33,13 @@ export function distributePersonnel(
 
   const capped = vehicleType === 'aso' || vehicleType === 'aux' ? N : Math.min(N, 6);
   const c = computeCrewComposition(vehicleType, capped);
+  const atBranchCap = mainLaid && capped >= 4 ? 1 : 0;
+  const maxNoz = Math.max(0, Math.min(c.nozzles, capped - 1 - atBranchCap));
   const nozzles = mainLaid
-    ? (overrideNozzles !== undefined
-        ? Math.max(0, Math.min(overrideNozzles, c.nozzles))
-        : c.nozzles)
+    ? Math.max(0, Math.min(overrideNozzles !== undefined ? overrideNozzles : maxNoz, maxNoz))
     : 0;
   const atVehicle = c.driver;
-  const atBranch = mainLaid && capped >= 4 ? 1 : 0;
+  const atBranch = nozzles > 0 ? atBranchCap : 0;
   const free = Math.max(0, capped - nozzles - atVehicle - atBranch) + Math.max(0, N - capped);
   return { nozzles, atVehicle, atBranch, free };
 }

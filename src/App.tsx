@@ -817,7 +817,14 @@ export default function App() {
     const push = (kind: string, id: string, x: number, y: number, label: string, ownerId?: string) =>
       list.push({ key: `${kind}:${id}`, kind, id, x, y, label, ownerId });
     for (const u of [...(deployment?.units || []), ...manualUnits]) push('unit', u.id, u.x, u.y, u.name);
-    for (const u of [...(deployment?.units || []), ...manualUnits]) push('person', `${u.id}-driver`, u.x + 6, u.y + 6, 'Водитель', u.id);
+    for (const u of [...(deployment?.units || []), ...manualUnits]) {
+      const centerX = u.x + 8;
+      const centerY = u.y + 2.5;
+      const normalizedAngle = ((u.angle % 360) + 360) % 360;
+      const isCabinRight = normalizedAngle < 90 || normalizedAngle > 270;
+      const personX = isCabinRight ? centerX - 10 : centerX + 10;
+      push('person', `${u.id}-driver`, personX, centerY + 4, 'Водитель', u.id);
+    }
     for (const w of waterSources) push('water', w.id, w.x, w.y, 'Водоисточник');
     for (const o of obstacles) push('obstacle', o.id, o.x + o.width / 2, o.y + o.height / 2, 'Препятствие');
     for (const t of fireTrains) push('train', t.id, t.wagons[0]?.x ?? 0, t.wagons[0]?.y ?? 0, 'Пожарный поезд');
@@ -897,11 +904,11 @@ export default function App() {
         d.nozzles, fireSpread, offset, total, isMainLaid(unit.id));
       if (isMainLaid(unit.id) && routing.path.length > 0) {
         push('branch', unit.id, routing.branchPoint.x, routing.branchPoint.y, 'РТ-80', unit.id);
-        push('person', `${unit.id}-branch`, routing.branchPoint.x, routing.branchPoint.y - 12, 'Разветвленщик', unit.id);
+        if (d.atBranch > 0) push('person', `${unit.id}-branch`, routing.branchPoint.x, routing.branchPoint.y - 12, 'Разветвленщик', unit.id);
       }
       routing.nozzles.forEach((n, i) => {
         push('nozzle', `${unit.id}-n${i}`, n.x, n.y, 'Ствол', unit.id);
-        push('person', `${unit.id}-op${i}`, n.x, n.y - 6, 'Ствольщик', unit.id);
+        push('person', `${unit.id}-op${i}`, n.x, n.y, 'Ствольщик', unit.id);
       });
     }
     return list;
@@ -3952,18 +3959,13 @@ export default function App() {
                       return <rect key={`sel-train-${e.id}`} x={x0} y={y0} width={x1 - x0} height={y1 - y0}
                         fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4,2" />;
                     })}
-                    {mine.filter(e => e.kind === 'person').map(e => {
-                      const isDriver = e.label === 'Водитель';
-                      const isNozzle = e.label === 'Ствольщик';
-                      const cxOffset = isDriver ? -2 : 0;
-                      const cyOffset = (isDriver || isNozzle) ? 2 : 0;
-                      return (
-                        <circle key={`sel-person-${e.key}`} cx={e.x + cxOffset} cy={e.y + cyOffset} r="9"
-                          fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="3,2" opacity="0.9">
-                          <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
-                        </circle>
-                      );
-                    })}
+                    {mine.filter(e => e.kind === 'person').map(e => (
+                        <circle key={`sel-person-${e.key}`} cx={e.x} cy={e.y}
+                          r={e.label === 'Водитель' ? (fireTrains.some(t => t.id === e.ownerId) ? 7 : 5) : 9}
+                        fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="3,2" opacity="0.9">
+                        <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
+                      </circle>
+                    ))}
                   </g>
                 );
               })()}
