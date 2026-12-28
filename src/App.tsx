@@ -626,6 +626,7 @@ export default function App() {
   const [supplyOpen, setSupplyOpen] = useState(false);
   const [leftPanelWidth, setLeftPanelWidth] = useLocalStorageState<number>('ui_leftPanelWidth', 260);
   const [panelResizing, setPanelResizing] = useState(false);
+  const [selectedPersonKey, setSelectedPersonKey] = useState<string | null>(null);
   const [mapPxWidth, setMapPxWidth] = useState(0);
   const [placementVariant, setPlacementVariant] = useState(0);
   const [placementDelta, setPlacementDelta] = useState(0);
@@ -3957,12 +3958,12 @@ export default function App() {
                       const y0 = Math.min(...t.wagons.map(w => w.y)) - 4;
                       const y1 = Math.max(...t.wagons.map(w => w.y + w.height)) + 4;
                       return <rect key={`sel-train-${e.id}`} x={x0} y={y0} width={x1 - x0} height={y1 - y0}
-                        fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4,2" />;
+                        fill="none" stroke="#a855f7" strokeWidth="1.5" strokeDasharray="4,2" />;
                     })}
                     {mine.filter(e => e.kind === 'person').map(e => (
                         <circle key={`sel-person-${e.key}`} cx={e.x} cy={e.y}
                           r={e.label === 'Водитель' ? (fireTrains.some(t => t.id === e.ownerId) ? 7 : 5) : 9}
-                        fill="none" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="3,2" opacity="0.9">
+                        fill="none" stroke="#a855f7" strokeWidth="1.6" strokeDasharray="3,2" opacity="0.9">
                         <animate attributeName="stroke-dashoffset" values="0;-5" dur="1.2s" repeatCount="indefinite" />
                       </circle>
                     ))}
@@ -4004,6 +4005,28 @@ export default function App() {
                 </g>
                 );
               })}
+              {(() => {
+                const targets = selectionEntities.filter(e =>
+                  e.kind === 'person' && (e.label === 'Водитель' || e.label === 'Разветвленщик'));
+                const sel = selectedPersonKey
+                  ? selectionEntities.find(e => e.key === selectedPersonKey && e.kind === 'person')
+                  : null;
+                return (
+                  <g>
+                    {targets.map(e => (
+                      <circle key={`hit-${e.key}`} cx={e.x} cy={e.y}
+                        r={e.label === 'Водитель' ? 6 : 7} fill="transparent"
+                        style={{ cursor: 'pointer' }}
+                        onMouseDown={ev => { ev.stopPropagation(); setSelectedPersonKey(e.key); }} />
+                    ))}
+                    {sel && (
+                      <circle cx={sel.x} cy={sel.y}
+                        r={sel.label === 'Водитель' ? (fireTrains.some(t => t.id === sel.ownerId) ? 7 : 5) : 9}
+                        fill="none" stroke="#fbbf24" strokeWidth="1.8" style={{ pointerEvents: 'none' }} />
+                    )}
+                  </g>
+                );
+              })()}
 
               {fireSource && unitsToRender.map(({ unit, offset, total }) => {
                 const unitWidth = unit.type === 'asa' ? 55 : 44;
