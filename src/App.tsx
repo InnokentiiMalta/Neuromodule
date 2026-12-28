@@ -548,6 +548,9 @@ export default function App() {
   const [nozzleTypeMap, setNozzleTypeMap] = useLocalStorageState<Record<string, string>>('map_nozzleTypes', {});
   const nozzleTypeOf = (unitId: string, idx: number) =>
     nozzleTypeById(nozzleTypeMap[`${unitId}:${idx}`] ?? DEFAULT_NOZZLE_TYPE);
+  const foamActive = (ownerId: string, idx: number) =>
+    nozzleTypeOf(ownerId, idx).group === 'foam' &&
+    tankOf(ownerId, fireTrains.some(t => t.id === ownerId)).foam > 0;
   const unitsToRender = useMemo(() => {
     const laysHose = (u: { type: string }) => u.type !== 'aso' && u.type !== 'aux';
     const manualReady = manualUnits.filter(u => laysHose(u) && isMainLaid(u.id));
@@ -892,7 +895,7 @@ export default function App() {
 
         nozzles.forEach((nozzle, i) => {
           push('nozzle', `${t.id}-train-nozzle-${i}`, nozzle.x, nozzle.y, 'Ствол', t.id);
-          push('person', `${t.id}-train-op-${i}`, nozzle.x, nozzle.y - 12, 'Ствольщик', t.id);
+          push('person', `${t.id}-train-op-${i}`, nozzle.x, nozzle.y, 'Ствольщик', t.id);
         });
       }
     }
@@ -3303,19 +3306,19 @@ export default function App() {
                       return (
                         <g
                           key={`nozzle-${idx}`}
-                          onMouseDown={e => handleMouseDown(e, 'trainFirefighter', `${train.id}-${idx}`, train.id)}
+                          onMouseDown={e => { setSelectedPersonKey(`person:${train.id}-train-op-${idx}`); handleMouseDown(e, 'trainFirefighter', `${train.id}-${idx}`, train.id); }}
                           style={{ cursor: 'move' }}
                         >
                           <title>{nozzleTooltip(nozzleTypeOf(train.id, idx))}</title>
                           <circle cx={nozzle.x} cy={nozzle.y} r="12" fill="transparent" />
                           <line x1={nozzle.x} y1={nozzle.y} x2={fireSource.x} y2={fireSource.y}
-                            stroke="#4fc3f7" strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
+                            stroke={foamActive(train.id, idx) ? '#ffffff' : '#4fc3f7'} strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
                             <animate attributeName="stroke-dashoffset" values="0;-14" dur="0.5s" repeatCount="indefinite" />
                           </line>
 
                           <path
                             d={`M ${nozzle.x} ${nozzle.y} L ${sprayX - Math.sin(angle) * 8} ${sprayY + Math.cos(angle) * 8} L ${sprayX + Math.sin(angle) * 8} ${sprayY - Math.cos(angle) * 8} Z`}
-                            fill="#4fc3f7"
+                            fill={foamActive(train.id, idx) ? '#ffffff' : '#4fc3f7'}
                             opacity="0.4"
                           >
                             <animate attributeName="opacity" values="0.3;0.5;0.3" dur="0.8s" repeatCount="indefinite" />
@@ -3505,13 +3508,13 @@ export default function App() {
                       return (
                         <g key={idx}>
                           <line x1={nozzle.x} y1={nozzle.y} x2={fs.x} y2={fs.y}
-                            stroke="#4fc3f7" strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
+                            stroke={foamActive(unit.id, idx) ? '#ffffff' : '#4fc3f7'} strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
                             <animate attributeName="stroke-dashoffset" values="0;-14" dur="0.5s" repeatCount="indefinite" />
                           </line>
 
                           <path
                             d={`M ${nozzle.x} ${nozzle.y} L ${sprayX - Math.sin(angle) * sprayWidth} ${sprayY + Math.cos(angle) * sprayWidth} L ${sprayX + Math.sin(angle) * sprayWidth} ${sprayY - Math.cos(angle) * sprayWidth} Z`}
-                            fill="#4fc3f7"
+                            fill={foamActive(unit.id, idx) ? '#ffffff' : '#4fc3f7'}
                             opacity="0.4"
                           >
                             <animate attributeName="opacity" values="0.3;0.5;0.3" dur="0.8s" repeatCount="indefinite" />
@@ -3649,13 +3652,13 @@ export default function App() {
                       return (
                         <g key={idx}>
                           <line x1={nozzle.x} y1={nozzle.y} x2={fs.x} y2={fs.y}
-                            stroke="#4fc3f7" strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
+                            stroke={foamActive(unit.id, idx) ? '#ffffff' : '#4fc3f7'} strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
                             <animate attributeName="stroke-dashoffset" values="0;-14" dur="0.5s" repeatCount="indefinite" />
                           </line>
 
                           <path
                             d={`M ${nozzle.x} ${nozzle.y} L ${sprayX - Math.sin(angle) * sprayWidth} ${sprayY + Math.cos(angle) * sprayWidth} L ${sprayX + Math.sin(angle) * sprayWidth} ${sprayY - Math.cos(angle) * sprayWidth} Z`}
-                            fill="#4fc3f7"
+                            fill={foamActive(unit.id, idx) ? '#ffffff' : '#4fc3f7'}
                             opacity="0.4"
                           >
                             <animate attributeName="opacity" values="0.3;0.5;0.3" dur="0.8s" repeatCount="indefinite" />
@@ -4066,16 +4069,14 @@ export default function App() {
                     setSelectedFireTrainId(null);
                     setSelectedFreePerson(null);
                     setSelectedNozzle({ unitId: unit.id, idx });
+                    setSelectedPersonKey(`person:${unit.id}-op${idx}`);
   dragNozzlesRef.current = routing.nozzles.map(p => ({ x: p.x, y: p.y }));
   handleMouseDown(e, 'firefighter', `${unit.id}-${idx}`, unit.id);
 }}
-                      onClick={(e) => { e.stopPropagation(); setSelectedUnitId(unit.id); setSelectedNozzle({ unitId: unit.id, idx }); }}
+                      onClick={(e) => { e.stopPropagation(); setSelectedUnitId(unit.id); setSelectedNozzle({ unitId: unit.id, idx }); setSelectedPersonKey(`person:${unit.id}-op${idx}`); }}
                       style={{ cursor: 'move' }}
                     >
                     <title>{nozzleTooltip(nozzleTypeOf(unit.id, idx))}</title>
-                    {selectedNozzle && selectedNozzle.unitId === unit.id && selectedNozzle.idx === idx && (
-                      <circle cx={nozzle.x} cy={nozzle.y} r="9" fill="none" stroke="#fbbf24" strokeWidth="1.5" />
-                    )}
                     <circle cx={nozzle.x} cy={nozzle.y} r="12" fill="transparent" />
 
                       <circle cx={nozzle.x} cy={nozzle.y} r="5" fill="#e3f2fd" stroke="#1565c0" strokeWidth="1.5" />
@@ -4094,12 +4095,6 @@ export default function App() {
                         {nozzleTypeOf(unit.id, idx).name}
                       </text>
                       <text x={nozzle.x} y={nozzle.y + 3} textAnchor="middle" fill="#fff" fontSize="7" fontWeight="bold">🧑‍🚒</text>
-
-                      {(toolMode === 'select' || toolMode === 'none' || toolMode === 'selection') && (
-                        <circle cx={nozzle.x} cy={nozzle.y} r="9" fill="none" stroke="#ffeb3b" strokeWidth="1" opacity="0.8">
-                          <animate attributeName="opacity" values="0.5;1;0.5" dur="1.5s" repeatCount="indefinite" />
-                        </circle>
-                      )}
                     </g>
                   );
                 });
