@@ -1147,6 +1147,7 @@ export default function App() {
       if (clickedWagon) {
         setSelectedWagonId(clickedWagon.id);
         setSelectedUnitId(null);
+        setSelectedPersonKey(null);
       } else {
         const allUnits = [...(deployment?.units || []), ...manualUnits];
         const clickedUnit = allUnits.find(u => {
@@ -1159,9 +1160,11 @@ export default function App() {
           setSelectedFreePerson(null);
           setSelectedFireTrainId(null);
           setSelectedWagonId(null);
+          setSelectedPersonKey(null);
         } else {
           setSelectedWagonId(null);
           setSelectedUnitId(null);
+          setSelectedPersonKey(null);
         }
       }
     }
@@ -3138,6 +3141,7 @@ export default function App() {
                       setSelectedFireTrainId(isSelected ? null : train.id);
                       setSelectedUnitId(null);
                       setSelectedWagonId(null);
+                      setSelectedPersonKey(null);
                     }}
                     style={{ cursor: 'pointer' }}
                   >
@@ -3298,6 +3302,7 @@ export default function App() {
                       const dx = fireSource.x - nozzle.x;
                       const dy = fireSource.y - nozzle.y;
                       const angle = Math.atan2(dy, dx);
+                      const foam = foamActive(train.id, idx);
                       const dist = Math.sqrt(dx * dx + dy * dy);
                       const sprayLength = Math.min(dist * 0.3, 30);
                       const sprayX = nozzle.x + Math.cos(angle) * sprayLength;
@@ -3312,16 +3317,16 @@ export default function App() {
                           <title>{nozzleTooltip(nozzleTypeOf(train.id, idx))}</title>
                           <circle cx={nozzle.x} cy={nozzle.y} r="12" fill="transparent" />
                           <line x1={nozzle.x} y1={nozzle.y} x2={fireSource.x} y2={fireSource.y}
-                            stroke={foamActive(train.id, idx) ? '#ffffff' : '#4fc3f7'} strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
+                            stroke={foam ? '#ffffff' : '#4fc3f7'} strokeWidth={foam ? 2.8 : 2} opacity={foam ? 0.95 : 0.6} strokeDasharray="4,3">
                             <animate attributeName="stroke-dashoffset" values="0;-14" dur="0.5s" repeatCount="indefinite" />
                           </line>
 
                           <path
                             d={`M ${nozzle.x} ${nozzle.y} L ${sprayX - Math.sin(angle) * 8} ${sprayY + Math.cos(angle) * 8} L ${sprayX + Math.sin(angle) * 8} ${sprayY - Math.cos(angle) * 8} Z`}
-                            fill={foamActive(train.id, idx) ? '#ffffff' : '#4fc3f7'}
-                            opacity="0.4"
+                            fill={foam ? '#ffffff' : '#4fc3f7'}
+                            opacity={foam ? 0.8 : 0.4}
                           >
-                            <animate attributeName="opacity" values="0.3;0.5;0.3" dur="0.8s" repeatCount="indefinite" />
+                            <animate attributeName="opacity" values={foam ? '0.7;0.95;0.7' : '0.3;0.5;0.3'} dur="0.8s" repeatCount="indefinite" />
                           </path>
 
                           <circle cx={nozzle.x} cy={nozzle.y} r="5" fill="#e3f2fd" stroke="#1565c0" strokeWidth="1.5" />
@@ -3642,6 +3647,7 @@ export default function App() {
                       const dx = fs.x - nozzle.x;
                       const dy = fs.y - nozzle.y;
                       const angle = Math.atan2(dy, dx);
+                      const foam = foamActive(unit.id, idx);
                       const dist = Math.sqrt(dx * dx + dy * dy);
 
                       const sprayLength = Math.min(dist * 0.3, 30);
@@ -3652,16 +3658,16 @@ export default function App() {
                       return (
                         <g key={idx}>
                           <line x1={nozzle.x} y1={nozzle.y} x2={fs.x} y2={fs.y}
-                            stroke={foamActive(unit.id, idx) ? '#ffffff' : '#4fc3f7'} strokeWidth="2" opacity="0.6" strokeDasharray="4,3">
+                            stroke={foam ? '#ffffff' : '#4fc3f7'} strokeWidth={foam ? 2.8 : 2} opacity={foam ? 0.95 : 0.6} strokeDasharray="4,3">
                             <animate attributeName="stroke-dashoffset" values="0;-14" dur="0.5s" repeatCount="indefinite" />
                           </line>
 
                           <path
                             d={`M ${nozzle.x} ${nozzle.y} L ${sprayX - Math.sin(angle) * sprayWidth} ${sprayY + Math.cos(angle) * sprayWidth} L ${sprayX + Math.sin(angle) * sprayWidth} ${sprayY - Math.cos(angle) * sprayWidth} Z`}
-                            fill={foamActive(unit.id, idx) ? '#ffffff' : '#4fc3f7'}
-                            opacity="0.4"
+                            fill={foam ? '#ffffff' : '#4fc3f7'}
+                            opacity={foam ? 0.8 : 0.4}
                           >
-                            <animate attributeName="opacity" values="0.3;0.5;0.3" dur="0.8s" repeatCount="indefinite" />
+                            <animate attributeName="opacity" values={foam ? '0.7;0.95;0.7' : '0.3;0.5;0.3'} dur="0.8s" repeatCount="indefinite" />
                           </path>
                         </g>
                       );
@@ -3686,6 +3692,7 @@ export default function App() {
                       setSelectedFireTrainId(null);
                       setSelectedWagonId(null);
                       setSelectedUnitId(isSelected ? null : unit.id);
+                      setSelectedPersonKey(null);
                     }}
                     onMouseDown={e => {
                       if (isSelected) {
@@ -3781,6 +3788,7 @@ export default function App() {
                       setSelectedFireTrainId(null);
                       setSelectedWagonId(null);
                       setSelectedUnitId(isSelected ? null : unit.id);
+                      setSelectedPersonKey(null);
                     }}
                     onMouseDown={e => {
                       if (isSelected) {
@@ -3986,6 +3994,7 @@ export default function App() {
                     setSelectedUnitId(null);
                     setSelectedFireTrainId(null);
                     setSelectedFreePerson({ unitId: pos.unitId, idx: pos.freeIdx });
+                    setSelectedPersonKey(`person:${pos.unitId}-free-${pos.freeIdx}`);
                     dragFreeRef.current = freePersonsPositions
                       .filter(p => p.unitId === pos.unitId)
                       .map(p => ({ x: p.x, y: p.y }));
@@ -4000,9 +4009,6 @@ export default function App() {
                   }}
                   style={{ cursor: toolMode === 'select' || toolMode === 'none' ? 'move' : 'default' }}
                 >
-                  {selectedFreePerson && selectedFreePerson.unitId === pos.unitId && selectedFreePerson.idx === pos.freeIdx && (
-                    <circle cx={pos.x} cy={pos.y} r="8" fill="none" stroke="#fbbf24" strokeWidth="1.5" />
-                  )}
                   <circle cx={pos.x} cy={pos.y} r="5" fill={isAux ? '#ffe0b2' : '#e3f2fd'} stroke={isAux ? '#e65100' : '#1565c0'} strokeWidth="1.5" />
                   <text x={pos.x} y={pos.y + 2} textAnchor="middle" fontSize="6" fontWeight="bold">{isAux ? '👷' : '🧑‍🚒'}</text>
                 </g>
