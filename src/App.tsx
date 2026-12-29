@@ -3322,6 +3322,7 @@ export default function App() {
                       return (
                         <g
                           key={`nozzle-${idx}`}
+                          onClick={e => e.stopPropagation()}
                           onMouseDown={e => { e.stopPropagation(); setSelectedPersonKey(`person:${train.id}-train-op-${idx}`); selectPersonOwner(train.id); handleMouseDown(e, 'trainFirefighter', `${train.id}-${idx}`, train.id); }}
                           style={{ cursor: 'move' }}
                         >
@@ -3996,9 +3997,10 @@ export default function App() {
               {freePersonsPositions.map((pos, idx) => {
                 const isAux = (pos as any).kind === 'aux';
                 return (
-                <g
-                  key={`personnel-${idx}`}
-                  onMouseDown={e => {
+                  <g
+                    key={`personnel-${idx}`}
+                    onClick={e => e.stopPropagation()}
+                    onMouseDown={e => {
                     if (toolMode !== 'select' && toolMode !== 'none') return;
                     e.stopPropagation();
                     setSelectedNozzle(null);
@@ -4033,7 +4035,7 @@ export default function App() {
                 return (
                   <g>
                     {targets.map(e => (
-                      <circle key={`hit-${e.key}`} cx={e.x} cy={e.y}
+                      <circle key={`hit-${e.key}`} onClick={ev => ev.stopPropagation()} cx={e.x} cy={e.y}
                         r={e.label === 'Водитель' ? 6 : 7} fill="transparent"
                         style={{ cursor: 'pointer' }}
                         onMouseDown={ev => { ev.stopPropagation(); setSelectedPersonKey(e.key); selectPersonOwner(e.ownerId); }} />
