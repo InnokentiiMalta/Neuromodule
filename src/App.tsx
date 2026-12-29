@@ -551,6 +551,17 @@ export default function App() {
   const foamActive = (ownerId: string, idx: number) =>
     nozzleTypeOf(ownerId, idx).group === 'foam' &&
     tankOf(ownerId, fireTrains.some(t => t.id === ownerId)).foam > 0;
+  const selectPersonOwner = (ownerId?: string) => {
+    if (!ownerId) return;
+    if (fireTrains.some(t => t.id === ownerId)) {
+      setSelectedFireTrainId(ownerId);
+      setSelectedUnitId(null);
+    } else {
+      setSelectedUnitId(ownerId);
+      setSelectedFireTrainId(null);
+    }
+    setSelectedWagonId(null);
+  };
   const unitsToRender = useMemo(() => {
     const laysHose = (u: { type: string }) => u.type !== 'aso' && u.type !== 'aux';
     const manualReady = manualUnits.filter(u => laysHose(u) && isMainLaid(u.id));
@@ -3311,7 +3322,7 @@ export default function App() {
                       return (
                         <g
                           key={`nozzle-${idx}`}
-                          onMouseDown={e => { setSelectedPersonKey(`person:${train.id}-train-op-${idx}`); handleMouseDown(e, 'trainFirefighter', `${train.id}-${idx}`, train.id); }}
+                          onMouseDown={e => { e.stopPropagation(); setSelectedPersonKey(`person:${train.id}-train-op-${idx}`); selectPersonOwner(train.id); handleMouseDown(e, 'trainFirefighter', `${train.id}-${idx}`, train.id); }}
                           style={{ cursor: 'move' }}
                         >
                           <title>{nozzleTooltip(nozzleTypeOf(train.id, idx))}</title>
@@ -3991,8 +4002,7 @@ export default function App() {
                     if (toolMode !== 'select' && toolMode !== 'none') return;
                     e.stopPropagation();
                     setSelectedNozzle(null);
-                    setSelectedUnitId(null);
-                    setSelectedFireTrainId(null);
+                    selectPersonOwner(pos.unitId);
                     setSelectedFreePerson({ unitId: pos.unitId, idx: pos.freeIdx });
                     setSelectedPersonKey(`person:${pos.unitId}-free-${pos.freeIdx}`);
                     dragFreeRef.current = freePersonsPositions
@@ -4026,7 +4036,7 @@ export default function App() {
                       <circle key={`hit-${e.key}`} cx={e.x} cy={e.y}
                         r={e.label === 'Водитель' ? 6 : 7} fill="transparent"
                         style={{ cursor: 'pointer' }}
-                        onMouseDown={ev => { ev.stopPropagation(); setSelectedPersonKey(e.key); }} />
+                        onMouseDown={ev => { ev.stopPropagation(); setSelectedPersonKey(e.key); selectPersonOwner(e.ownerId); }} />
                     ))}
                     {sel && (
                       <circle cx={sel.x} cy={sel.y}
@@ -4071,7 +4081,7 @@ export default function App() {
                     <g
                       key={`firefighter-top-${unit.id}-${idx}`}
                       onMouseDown={e => {
-                    setSelectedUnitId(unit.id);
+                    selectPersonOwner(unit.id);
                     setSelectedFireTrainId(null);
                     setSelectedFreePerson(null);
                     setSelectedNozzle({ unitId: unit.id, idx });
@@ -4079,7 +4089,7 @@ export default function App() {
   dragNozzlesRef.current = routing.nozzles.map(p => ({ x: p.x, y: p.y }));
   handleMouseDown(e, 'firefighter', `${unit.id}-${idx}`, unit.id);
 }}
-                      onClick={(e) => { e.stopPropagation(); setSelectedUnitId(unit.id); setSelectedNozzle({ unitId: unit.id, idx }); setSelectedPersonKey(`person:${unit.id}-op${idx}`); }}
+                      onClick={(e) => { e.stopPropagation(); selectPersonOwner(unit.id); setSelectedNozzle({ unitId: unit.id, idx }); setSelectedPersonKey(`person:${unit.id}-op${idx}`); }}
                       style={{ cursor: 'move' }}
                     >
                     <title>{nozzleTooltip(nozzleTypeOf(unit.id, idx))}</title>
