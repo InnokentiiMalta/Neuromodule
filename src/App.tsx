@@ -894,7 +894,7 @@ export default function App() {
         for (const n of lineNozzles) nozzles.push(n);
       }
 
-      push('person', `${t.id}-driver`, trainCenterX, t.wagons[0].y + 6, 'Водитель', t.id);
+      push('person', `${t.id}-driver`, trainCenterX, t.wagons[0].y + t.wagons[0].height + 12, 'Водитель', t.id);
 
       if (fireTrainPTW[t.id]) {
         branches.forEach((b, bi) => {
