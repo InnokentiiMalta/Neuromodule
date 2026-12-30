@@ -615,6 +615,7 @@ export default function App() {
   const [selectedFreePerson, setSelectedFreePerson] = useState<{ unitId: string; idx: number } | null>(null);
   const highlightedUnitId = selectedUnitId ?? selectedFreePerson?.unitId ?? selectedNozzle?.unitId ?? null;
   const unitRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const nozzleRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [selectedWagonId, setSelectedWagonId] = useState<number | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [customPumpPositions, setCustomPumpPositions] = useLocalStorageState<Record<string, { x: number; y: number }>>('map_customPumpPositions', {});
@@ -2018,6 +2019,11 @@ export default function App() {
     const el = unitRowRefs.current[highlightedUnitId];
     if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [highlightedUnitId]);
+  useEffect(() => {
+    if (!selectedPersonKey) return;
+    const el = nozzleRowRefs.current[selectedPersonKey];
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }, [selectedPersonKey]);
 
   useEffect(() => {
     const release = () => {
@@ -2535,18 +2541,27 @@ export default function App() {
                               {Array.from({ length: n }, (_, i) => {
                                 const t = nozzleTypeOf(unit.id, i);
                                 return (
-                                  <div key={i} className="flex items-center gap-1">
-                                    <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
-                                    <select
-                                      value={t.id}
-                                      title={nozzleTooltip(t)}
-                                      onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${unit.id}:${i}`]: e.target.value }))}
-                                      className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
-                                      <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                      <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                      <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                    </select>
-                                    <span className="text-[9px] text-sky-300 whitespace-nowrap">{t.water} л/с</span>
+                                  <div key={i}
+                                    className={`rounded px-1 py-0.5 ${selectedPersonKey === `person:${unit.id}-op${i}` ? 'bg-amber-500/20 ring-1 ring-amber-400/60' : ''}`}
+                                    ref={el => { nozzleRowRefs.current[`person:${unit.id}-op${i}`] = el; }}
+                                    onClick={() => {
+                                      setSelectedPersonKey(`person:${unit.id}-op${i}`);
+                                      setSelectedNozzle({ unitId: unit.id, idx: i });
+                                    }}>
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
+                                      <select
+                                        value={t.id}
+                                        title={nozzleTooltip(t)}
+                                        onClick={e => e.stopPropagation()}
+                                        onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${unit.id}:${i}`]: e.target.value }))}
+                                        className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
+                                        <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                        <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                        <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                      </select>
+                                      <span className="text-[9px] text-sky-300 whitespace-nowrap">{t.water} л/с</span>
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -2688,16 +2703,25 @@ export default function App() {
                               {Array.from({ length: d.nozzles }, (_, i) => {
                                 const nt = nozzleTypeOf(t.id, i);
                                 return (
-                                  <div key={i} className="flex items-center gap-1">
-                                    <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
-                                    <select value={nt.id} title={nozzleTooltip(nt)}
-                                      onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
-                                      className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
-                                      <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                      <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                      <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-                                    </select>
-                                    <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
+                                  <div key={i}
+                                    className={`rounded px-1 py-0.5 ${selectedPersonKey === `person:${t.id}-train-op-${i}` ? 'bg-amber-500/20 ring-1 ring-amber-400/60' : ''}`}
+                                    ref={el => { nozzleRowRefs.current[`person:${t.id}-train-op-${i}`] = el; }}
+                                    onClick={() => {
+                                      setSelectedPersonKey(`person:${t.id}-train-op-${i}`);
+                                      selectPersonOwner(t.id);
+                                    }}>
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[9px] text-gray-500 w-4">#{i + 1}</span>
+                                      <select value={nt.id} title={nozzleTooltip(nt)}
+                                        onClick={e => e.stopPropagation()}
+                                        onChange={e => setNozzleTypeMap(prev => ({ ...prev, [`${t.id}:${i}`]: e.target.value }))}
+                                        className="flex-1 px-1 py-0.5 bg-gray-700 rounded text-[10px] border border-gray-600">
+                                        <optgroup label="Водяные">{NOZZLE_TYPES.filter(x => x.group === 'water').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                        <optgroup label="Пенные">{NOZZLE_TYPES.filter(x => x.group === 'foam').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                        <optgroup label="Лафетные">{NOZZLE_TYPES.filter(x => x.group === 'monitor').map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+                                      </select>
+                                      <span className="text-[9px] text-sky-300 whitespace-nowrap">{nt.water} л/с</span>
+                                    </div>
                                   </div>
                                 );
                               })}
