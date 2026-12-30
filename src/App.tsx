@@ -1175,6 +1175,9 @@ export default function App() {
         } else {
           setSelectedWagonId(null);
           setSelectedUnitId(null);
+          setSelectedFireTrainId(null);
+          setSelectedNozzle(null);
+          setSelectedFreePerson(null);
           setSelectedPersonKey(null);
         }
       }
